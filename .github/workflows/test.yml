@@ -17,7 +17,7 @@ jobs:
       - name: Install native dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libcurl4-openssl-dev libxml2-dev libssl-dev
+          sudo apt-get install -y libcurl4-openssl-dev libxml2-dev libssl-dev patchelf
       - name: Install ponyc 0.78.2
         working-directory: ${{ runner.temp }}
         run: |
@@ -29,6 +29,10 @@ jobs:
           echo "$RUNNER_TEMP/ponyc/bin" >> "$GITHUB_PATH"
       - run: shellcheck tests/acceptance.sh tests/realm/realm.sh
       - run: make test PONYC="ponyc --cpu=x86-64"
+      - name: Check that the listener uses the system library paths
+        run: |
+          paths=$(patchelf --print-rpath bin/zulip-mention-listener)
+          test -z "$paths"
       - uses: actions/upload-artifact@v4
         with:
           name: zulip-mention-listener

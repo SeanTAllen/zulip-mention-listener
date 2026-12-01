@@ -4,11 +4,11 @@ This Claude Code plugin delivers a link when someone mentions your session's bot
 
 ## Build the listener
 
-Use Linux or WSL. The build requires the Pony compiler (`ponyc` 0.78.2), Make, a C compiler, and `pkg-config`. Install the development packages for libcurl 7.85.0 or later with its OpenSSL backend, OpenSSL 3 or later, and libxml2. On Ubuntu 24.04, install the system packages with these commands.
+Use Linux or WSL. The build requires the Pony compiler (`ponyc` 0.78.2), Make, a C compiler, `pkg-config`, and `patchelf`. Install the development packages for libcurl 7.85.0 or later with its OpenSSL backend, OpenSSL 3 or later, and libxml2. On Ubuntu 24.04, install the system packages with these commands.
 
 ```sh
 sudo apt update
-sudo apt install git curl lsb-release build-essential pkg-config libcurl4-openssl-dev libssl-dev libxml2-dev
+sudo apt install git curl lsb-release build-essential pkg-config patchelf libcurl4-openssl-dev libssl-dev libxml2-dev
 ```
 
 Install [ponyup](https://github.com/ponylang/ponyup#install-ponyup) and add its `bin` directory to your path. Then install the compiler and build the listener.
