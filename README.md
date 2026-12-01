@@ -77,4 +77,21 @@ Follow the build steps above. Install Python 3.10 or later and the `openssl` com
 
 For acceptance, also install Bash, curl, a local Docker engine with Compose 2.24.4 or later, and Claude Code 2.1.333 on your path. The realm needs `localhost.localdomain` to resolve to loopback and network access to download the Compose template and container images. To install the tested Claude Code version with npm, run `npm install -g @anthropic-ai/claude-code@2.1.333`.
 
-See [the design](DESIGN.md) for the session profile convention, delivery rules, and test boundaries. The [Codex investigation](DESIGN.md#codex-investigation) includes a separate probe you can run to reproduce the queue behavior in Codex 0.171.0.
+See [the design](DESIGN.md) for the session profile convention, delivery rules, and test boundaries.
+
+### Run the Codex probe
+
+The probe checks when Codex processes a Zulip mention and what happens to queued input when a terminal closes. Run it on Linux from the plugin checkout with the compiled listener. Use the local Docker engine, Compose, Bash, curl, OpenSSL, and loopback hostname described above. For this probe, also install Bubblewrap (`bwrap`) and Python 3.14 with `venv` support. Download the `codex-package-<architecture>-unknown-linux-musl.tar.gz` archive for your processor. Extract it and add its `bin` directory to your path. See the [Codex 0.171.0 release](https://github.com/openai/codex/releases/tag/rust-v0.171.0).
+
+```sh
+python3.14 -m venv "$HOME/.venvs/zulip-codex-probe"
+"$HOME/.venvs/zulip-codex-probe/bin/python" -m pip install websockets==15.0.1
+(
+  set -e
+  fixture=$(tests/realm/realm.sh up)
+  trap 'tests/realm/realm.sh down "$fixture"' EXIT
+  "$HOME/.venvs/zulip-codex-probe/bin/python" tests/codex_probe.py "$fixture"
+)
+```
+
+The probe sends real mentions in the disposable realm and uses a local model to acknowledge them. It prints the thread IDs and the counts of messages and acknowledgements before and after resume. Compare the counts with the [Codex investigation](DESIGN.md#codex-investigation). The probe can exit successfully with different counts.

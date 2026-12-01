@@ -58,29 +58,34 @@ Set `candidate` to the absolute path of your prebuilt executable. These commands
 
 ## Codex investigation
 
-Codex 0.171.0 can keep processing a thread after its terminal closes. The probe runs the listener in diagnostic mode and submits each notice with `codex queue --thread THREAD_ID --message NOTICE`. It starts a local model endpoint and tests two configurations.
+Keep `bin/zulip-mention-listener --codex THREAD_ID` diagnostic on Codex 0.171.0. With `codex queue --thread THREAD_ID --message NOTICE`, a thread can process a Zulip mention after its terminal closes.
 
-| Configuration | With the terminal open | After a forced kill |
-| --- | --- | --- |
-| Ordinary Codex terminal (`stock`) | The idle thread acknowledged its mention. | The thread acknowledged a new mention before manual resume. The startup and resume hooks reported the same thread ID. |
-| Two terminals on a private app server (`shared`, using `--remote`) | Each thread received only its own mentions. Each busy thread finished its current turn before it processed its queued mention. | The app server processed a pending mention and a new mention sent after the kill. The reattached terminal accepted a human prompt in the original thread without another `SessionStart` event. |
+The probe sends a mention to a bot in a disposable Zulip realm. It submits the link from the listener to the bot's Codex thread. A local model echoes the link so the probe can count the notice and its acknowledgement in the transcript. See the [hosted transcript check](https://github.com/seantallen-org/zulip-mention-listener/actions/runs/46772368664). To reproduce the results, [run the Codex probe](README.md#run-the-codex-probe).
 
-To repeat these observations, use the [realm prerequisites](README.md#run-the-tests), the native Codex CLI package, Bubblewrap (`bwrap`), and Python 3.14 for compressed model requests. Run the probe from the repository root in a subshell so the exit trap removes the realm.
+### Ordinary Codex terminal
 
-```sh
-(
-  set -e
-  fixture=$(tests/realm/realm.sh up)
-  trap 'tests/realm/realm.sh down "$fixture"' EXIT
-  python3.14 tests/codex_probe.py "$fixture"
-)
-```
+The idle thread acknowledged its notice within five seconds. The probe killed the terminal with `SIGKILL` and sent another mention. The thread acknowledged the second notice before manual resume. The startup and resume hooks reported the same thread ID as the transcript.
 
-Earlier experiments outside this probe established the following limits.
+### Two terminals on a private app server
 
-- In a run without the managed daemon that bypassed hook trust checks, a mention sent after exit first appeared on manual resume.
-- In a hosted GPT-6.2 Sol run through a shared server, the thread replied with the exact Zulip link.
-- Marking a notice with queue metadata allowed its deletion before manual resume while preserving a queued human prompt. When the notice came first, Codex started processing it before the resume hook could delete it.
-- In a `turn/start` experiment, a human started a turn after the client observed the thread was idle. Codex added the notice to the active turn.
+The probe started two `codex --remote` terminals in the same checkout. It connected both to one private app server. Each terminal had its own thread and bot.
 
-A live Codex adapter needs to bind delivery to an attached terminal, expire pending notices when that terminal closes, and preserve human turns. The current diagnostic mode lets a developer test delivery separately from Zulip filtering.
+**While both terminals were open.** After the probe read an idle state, it started a human turn and held the model response open. It then sent a mention to each bot. The idle thread acknowledged its notice while the other thread was busy. The busy thread processed its notice in a separate turn after the human turn ended. The probe repeated the check with the roles reversed. Each notice and its acknowledgement appeared once in the intended thread.
+
+**After both terminals closed.** The probe queued a notice behind a human turn in each thread. It closed one terminal with `/exit` (status 0) and killed the other with `SIGKILL`. With both terminals closed, it sent a new mention to each bot and released the two model responses. Each thread processed both its pending notice and its new notice once before either terminal resumed.
+
+**Queued human input.** Before the kill, the probe entered a human prompt with Tab. Codex displayed it in the terminal's queue preview. The server queue did not contain the prompt before the kill. The prompt never appeared in either transcript through the check after resume. A second human prompt submitted with `codex queue` appeared once in the transcript before resume.
+
+**After manual resume.** Both terminals reattached to their original threads without a second `SessionStart` hook. Each thread acknowledged a human prompt and its own fresh notice. Each fresh notice appeared once. After resume, each transcript still contained one copy of the notice pending at close and one copy of the notice sent after close.
+
+Codex stores input from `codex queue` in a queue for the thread. The terminal keeps unsent keyboard input in its own queue. See the [server queue implementation](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/ext/queue/src/service.rs) and the [terminal input queue](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/tui/src/chatwidget/input_flow.rs#L175-L237).
+
+### What a live adapter needs
+
+Delivery must check that the intended terminal is still attached when the notice starts a turn. A busy thread must defer the notice until the human turn ends. If the terminal closes first, Codex must expire only the notice and preserve queued human input. The tested interfaces lack an operation that enforces these conditions together.
+
+An earlier experiment tagged notices with queue metadata. Deleting a tagged notice preserved a queued human prompt. When the notice came first, Codex began processing it before the resume hook could delete it. Monitoring the terminal process has the same timing problem. Codex can dispatch the notice between the terminal's exit and the monitor's deletion request.
+
+Checking for an idle thread before calling `turn/start` also leaves a gap. In an earlier experiment, a human started a turn in that gap. Codex then added the notice to the human turn. See the [turn submission code](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/app-server/src/request_processors/turn_processor.rs#L722-L764).
+
+In an earlier run without the managed daemon, the probe bypassed hook trust checks. A mention sent after exit first appeared on manual resume. In a separate shared-server run with hosted GPT-6.2 Sol, the model replied with the exact Zulip link.

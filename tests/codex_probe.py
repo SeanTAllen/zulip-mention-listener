@@ -1,5 +1,6 @@
 import argparse
 import contextlib
+from dataclasses import dataclass
 import fcntl
 import hashlib
 import http.server
@@ -55,7 +56,7 @@ class Responses(http.server.BaseHTTPRequestHandler):
         if gate:
             started, release = gate
             started.set()
-            release.wait(30)
+            release.wait()
         reply = "ACK " + text[-200:]
         number = uuid.uuid4().hex
         item = {"type": "message", "role": "assistant", "id": "msg_" + number, "status": "completed",
@@ -85,16 +86,22 @@ class Tui:
             fcntl.ioctl(1, termios.TIOCSWINSZ, struct.pack("HHHH", 45, 140, 0, 0))
             os.execvpe(args[0], args, env)
         self.recent_output = b""
+        self.queue_preview = threading.Event()
+        self.expected_preview = None
         self.rendered = threading.Event()
         self.closed = False
+        self.exit_code = None
         cleanup.callback(self.kill)
         threading.Thread(target=self.read, daemon=True).start()
 
     def read(self):
         try:
             while data := os.read(self.fd, 65536):
-                self.recent_output = (self.recent_output + data)[-3000:]
-                if b"for shortcuts" in self.recent_output:
+                output = self.recent_output + data
+                self.recent_output = output[-3000:]
+                if self.expected_preview and self.expected_preview.search(output):
+                    self.queue_preview.set()
+                if b"for shortcuts" in output:
                     self.rendered.set()
                 if b"\x1b[6n" in data:
                     os.write(self.fd, b"\x1b[1;1R")
@@ -105,10 +112,34 @@ class Tui:
         text = self.recent_output.decode(errors="replace")
         return re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", text)[-700:]
 
-    def type_prompt(self, text):
+    def type_prompt(self, text, submit=b"\r"):
         os.write(self.fd, text.encode())
         time.sleep(0.3)
-        os.write(self.fd, b"\r")
+        os.write(self.fd, submit)
+
+    def queue_keyboard_prompt(self, text):
+        self.expected_preview = re.compile(rb"Queued follow-up inputs.{0,160}" +
+                                           "↳ ".encode() + rb"(?:\x1b\[[0-9;]*m)*" + re.escape(text.encode()),
+                                           re.DOTALL)
+        self.type_prompt(text, submit=b"\t")
+        if not self.queue_preview.wait(5):
+            raise AssertionError("The terminal did not show the prompt in its queue preview")
+
+    def exit_normally(self):
+        self.type_prompt("/exit")
+        if not wait_for(lambda: self._reap(os.WNOHANG), timeout=10):
+            raise TimeoutError(f"Codex did not exit. {self.last_screen()}")
+        if self.exit_code != 0:
+            raise RuntimeError(f"Expected a normal Codex exit, got {self.exit_code}")
+
+    def _reap(self, options):
+        pid, status = os.waitpid(self.pid, options)
+        if pid:
+            self.closed = True
+            os.close(self.fd)
+            self.exit_code = os.waitstatus_to_exitcode(status)
+            return True
+        return False
 
     def kill(self):
         if not self.closed:
@@ -116,9 +147,16 @@ class Tui:
                 os.kill(self.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-            os.waitpid(self.pid, 0)
-            os.close(self.fd)
-            self.closed = True
+            self._reap(0)
+        return self.exit_code
+
+
+@dataclass(frozen=True)
+class Item:
+    thread: str
+    role: str
+    text: str
+    turn: str
 
 
 def transcript(home):
@@ -128,9 +166,39 @@ def transcript(home):
     with contextlib.closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE name='thread_items'").fetchone():
             return []
-        return db.execute("""SELECT thread_id, item_type, coalesce(json_extract(item_json, '$.text'),
-                             json_extract(item_json, '$.content[0].text')) FROM thread_items
-                             WHERE item_type IN ('userMessage','agentMessage') ORDER BY rowid""").fetchall()
+        rows = db.execute("""SELECT thread_id, item_type, coalesce(json_extract(item_json, '$.text'),
+                             json_extract(item_json, '$.content[0].text')), turn_id FROM thread_items
+                             WHERE item_type IN ('userMessage','agentMessage') ORDER BY rowid""")
+        return [Item(*row) for row in rows]
+
+
+def shared_request(sock, method, params):
+    from websockets.sync.client import unix_connect
+
+    with unix_connect(str(sock), open_timeout=5, close_timeout=1) as client:
+        def call(number, name, args):
+            client.send(json.dumps({"id": number, "method": name, "params": args}))
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                reply = json.loads(client.recv(timeout=max(0, deadline - time.monotonic())))
+                if reply.get("id") == number:
+                    if "error" in reply:
+                        raise RuntimeError(f"Codex rejected {name}: {reply['error']['code']}")
+                    return reply["result"]
+            raise TimeoutError(f"Codex did not answer {name}")
+
+        call(1, "initialize", {"clientInfo": {"name": "mention-probe", "version": "1"},
+                               "capabilities": {"experimentalApi": True}})
+        client.send(json.dumps({"method": "initialized"}))
+        return call(2, method, params)
+
+
+def count_receipts(rows, thread_id, text):
+    matches = [(row.thread, row.role) for row in rows
+               if (row.role, row.text) in (("userMessage", text), ("agentMessage", "ACK " + text))]
+    if any(tid != thread_id for tid, _ in matches):
+        raise AssertionError("An input or its acknowledgement appeared in the wrong thread")
+    return [sum(role == expected for _, role in matches) for expected in ("userMessage", "agentMessage")]
 
 
 class Mentions:
@@ -154,11 +222,13 @@ class Mentions:
             [program, "--codex", thread_id],
             env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         ))
-        cleanup.callback(self.process.kill)
         self.notices = queue.Queue()
         status = queue.Queue()
         for stream, sink in ((self.process.stdout, self.notices), (self.process.stderr, status)):
-            threading.Thread(target=self.collect, args=(stream, sink), daemon=True).start()
+            reader = threading.Thread(target=self.collect, args=(stream, sink), daemon=True)
+            reader.start()
+            cleanup.callback(reader.join, 2)
+        cleanup.callback(self.process.kill)
         if name == "alpha":
             enroll()
         if status.get(timeout=12) != "Listening for Zulip mentions.":
@@ -205,6 +275,93 @@ def trust_fixture_hook(home, work, env, command):
         print(f"trusted_hash = {json.dumps(hook['currentHash'])}", file=config)
 
 
+def shared_exit_probe(sock, home, work, env, args, cleanup, model, terminals, threads, enqueue):
+    releases = []
+    pending = {}
+    human = "keyboard-queued-" + uuid.uuid4().hex
+    for name in threads:
+        prompt = "hold-before-close-" + name
+        started, release = threading.Event(), threading.Event()
+        model.holds[prompt] = started, release
+        releases.append(release)
+        cleanup.callback(release.set)
+        terminals[name].type_prompt(prompt)
+        if not started.wait(10):
+            raise TimeoutError(f"The {name} turn did not start")
+        pending[name] = enqueue(name)
+    terminals["alpha"].queue_keyboard_prompt(human)
+    durable = "operator-queued-" + uuid.uuid4().hex
+    subprocess.run(["codex", "queue", "--remote", "unix://" + str(sock), "--thread", threads["alpha"],
+                    "--message", durable], env=env, cwd=work, timeout=15, capture_output=True, check=True)
+
+    def queue_texts(name):
+        result = shared_request(sock, "thread/queue/list", {"threadId": threads[name]})
+        return [part.get("text") for entry in result["data"] for part in entry["input"]]
+
+    for name in ("bravo", "alpha"):
+        expected = [pending[name]]
+        if name == "alpha":
+            expected.append(durable)
+        if not wait_for(lambda: set(expected).issubset(queue_texts(name))):
+            raise AssertionError(f"{name} queue before close: {queue_texts(name)}; expected {expected}")
+        if name == "alpha":
+            print(f"shared: Tab prompt visible in terminal queue preview; present in server queue: {human in queue_texts(name)}",
+                  flush=True)
+        rows = transcript(home)
+        for text in expected + ([human] if name == "alpha" else []):
+            if count_receipts(rows, threads[name], text) != [0, 0]:
+                raise AssertionError("A queued input entered the active turn before the terminal closed")
+        if name == "bravo":
+            terminals[name].exit_normally()
+        elif terminals[name].kill() != -signal.SIGKILL:
+            raise AssertionError("The alpha terminal did not exit on SIGKILL")
+        print(f"shared: {name} closed with status {terminals[name].exit_code}; confirmed pending {expected}",
+              flush=True)
+
+    detached = {name: enqueue(name) for name in threads}
+    for release in releases:
+        release.set()
+
+    def inventory(rows):
+        counts = {name: {"pending": count_receipts(rows, tid, pending[name]),
+                         "sent_after_close": count_receipts(rows, tid, detached[name])}
+                  for name, tid in threads.items()}
+        for kind, text in (("keyboard_human", human), ("operator_human", durable)):
+            counts["alpha"][kind] = count_receipts(rows, threads["alpha"], text)
+        return counts
+
+    wait_for(lambda: all(values["sent_after_close"] == [1, 1] for values in inventory(transcript(home)).values()),
+             timeout=12)
+    before = inventory(transcript(home))
+    print("shared: before resume [user messages, acknowledgements] " + json.dumps(before), flush=True)
+
+    for name, tid in threads.items():
+        hook = home / "session-start.json"
+        hook.unlink(missing_ok=True)
+        terminal = Tui([*args, "resume", tid], work, env, cleanup)
+        if not terminal.rendered.wait(12):
+            raise TimeoutError(f"Resumed {name} terminal did not render")
+        marker = "resumed-" + name
+        terminal.type_prompt(marker)
+        if not wait_for(lambda: count_receipts(transcript(home), tid, marker) == [1, 1]):
+            raise AssertionError(f"The resumed {name} terminal did not reach its original thread")
+        print(f"shared: {name} reattached; SessionStart hook ran: {hook.exists()}", flush=True)
+
+    fresh = {name: enqueue(name) for name in threads}
+    def fresh_transcript():
+        rows = transcript(home)
+        if all(count_receipts(rows, threads[name], notice) == [1, 1] for name, notice in fresh.items()):
+            return rows
+
+    rows = wait_for(fresh_transcript)
+    if not rows:
+        raise AssertionError("Expected one fresh mention and one acknowledgement in each resumed thread")
+    print("shared: after fresh acknowledgements [user messages, acknowledgements] " + json.dumps(inventory(rows)),
+          flush=True)
+    print("shared: both fresh mentions acknowledged once in their own threads",
+          flush=True)
+
+
 def diagnose(directory, shared):
     realm = Realm(directory)
     kind = "shared" if shared else "stock"
@@ -221,12 +378,14 @@ def diagnose(directory, shared):
         cleanup.callback(model.shutdown)
         env = {"PATH": os.environ["PATH"], "HOME": str(temp / "user"), "CODEX_HOME": str(home),
                "XDG_RUNTIME_DIR": str(temp / "run"), "LANG": "C.UTF-8", "TERM": "xterm-256color",
-               "OPENAI_API_KEY": "dummy-loopback-model-key"}
+               "GIT_ALLOW_PROTOCOL": "file", "OPENAI_API_KEY": "dummy-loopback-model-key"}
         (home / "config.toml").write_text(f'''model = "gpt-5.4"
 model_provider = "fixture"
 check_for_update_on_startup = false
 approval_policy = "never"
 sandbox_mode = "read-only"
+[features]
+plugins = false
 [projects.{json.dumps(str(work))}]
 trust_level = "trusted"
 [analytics]
@@ -271,8 +430,8 @@ requires_openai_auth = false
             hook_record.unlink(missing_ok=True)
             marker = topic + "-" + name
             terminals[name] = Tui([*args, marker], work, env, cleanup)
-            tid = wait_for(lambda: next((t for t, r, m in transcript(home)
-                                        if r == "agentMessage" and m == "ACK " + marker), None), timeout=30)
+            tid = wait_for(lambda: next((row.thread for row in transcript(home)
+                                        if row.role == "agentMessage" and row.text == "ACK " + marker), None), timeout=30)
             if not tid:
                 raise RuntimeError(f"Missing {name} startup acknowledgement. {terminals[name].last_screen()}")
             threads[name] = hook_id("startup")
@@ -288,7 +447,8 @@ requires_openai_auth = false
             return notice
 
         def acknowledged(name, text):
-            return (threads[name], "agentMessage", "ACK " + text) in transcript(home)
+            return any(row.thread == threads[name] and row.role == "agentMessage" and row.text == "ACK " + text
+                       for row in transcript(home))
 
         start("alpha")
         idle_notice = enqueue("alpha")
@@ -297,6 +457,12 @@ requires_openai_auth = false
         if shared:
             start("bravo")
             for busy, idle in (("alpha", "bravo"), ("bravo", "alpha")):
+                def idle_status():
+                    state = shared_request(sock, "thread/read", {"threadId": threads[busy]})["thread"]["status"]
+                    return state["type"] == "idle"
+
+                if not wait_for(idle_status):
+                    raise TimeoutError(f"{busy} did not reach idle before the human turn")
                 prompt = "hold-" + uuid.uuid4().hex
                 started, release = threading.Event(), threading.Event()
                 model.holds[prompt] = started, release
@@ -314,29 +480,24 @@ requires_openai_auth = false
                 if not wait_for(lambda: acknowledged(busy, queued)):
                     raise TimeoutError(f"{busy} missed its notice after the held turn")
                 rows = transcript(home)
-                held_reply = (threads[busy], "agentMessage", "ACK " + prompt)
-                if rows.index((threads[busy], "userMessage", queued)) <= rows.index(held_reply):
-                    raise AssertionError(f"{busy} received the notice before it completed its turn")
+                held_reply, = [row for row in rows if row.thread == threads[busy] and
+                               row.role == "agentMessage" and row.text == "ACK " + prompt]
+                delivered, = [row for row in rows if row.thread == threads[busy] and
+                              row.role == "userMessage" and row.text == queued]
+                if rows.index(delivered) <= rows.index(held_reply) or delivered.turn == held_reply.turn:
+                    raise AssertionError("The queued notice did not start a separate turn after the human reply")
                 for owner, notice in ((busy, queued), (idle, immediate)):
-                    recipients = [tid for tid, role, text in rows if role == "userMessage" and text == notice]
-                    if recipients != [threads[owner]]:
-                        raise AssertionError("Mention appeared twice or in the other thread")
+                    if count_receipts(rows, threads[owner], notice) != [1, 1]:
+                        raise AssertionError("Expected one mention and one acknowledgement")
+                print(f"shared: {busy} idle check -> human turn {held_reply.turn} -> notice turn {delivered.turn}",
+                      flush=True)
             print("shared: both session transcripts passed idle/busy isolation and ordering", flush=True)
 
-        if shared:
-            prompt = "hold-at-exit-" + uuid.uuid4().hex
-            started, release = threading.Event(), threading.Event()
-            model.holds[prompt] = started, release
-            cleanup.callback(release.set)
-            terminals["alpha"].type_prompt(prompt)
-            if not started.wait(10):
-                raise TimeoutError("The turn to interrupt did not start")
-            pending = enqueue("alpha")
-        terminals["alpha"].kill()
-        if shared:
-            release.set()
-            first = bool(wait_for(lambda: acknowledged("alpha", pending), 5))
-            print(f"shared: already queued notice acknowledged after TUI death: {first}", flush=True)
+            shared_exit_probe(sock, home, work, env, args, cleanup, model, terminals, threads, enqueue)
+            return
+
+        if terminals["alpha"].kill() != -signal.SIGKILL:
+            raise AssertionError("The stock terminal did not exit on SIGKILL")
         closed = enqueue("alpha")
         after_close = bool(wait_for(lambda: acknowledged("alpha", closed), 5))
         hook_record.unlink(missing_ok=True)
@@ -348,13 +509,9 @@ requires_openai_auth = false
         resumed.type_prompt(checkpoint)
         if not wait_for(lambda: acknowledged("alpha", checkpoint)):
             raise RuntimeError(f"Resumed thread missed its fresh prompt. {resumed.last_screen()}")
-        if shared and not hook_record.exists():
-            print("shared: startup hook UUIDs match. Reattachment acknowledged the fresh prompt"
-                  " without another SessionStart hook", flush=True)
-        else:
-            if hook_id("resume") != threads["alpha"]:
-                raise AssertionError("Resumed hook UUID differs from the thread that acknowledged the fresh prompt")
-            print(f"{kind}: startup and resume hook UUIDs match the session transcripts", flush=True)
+        if hook_id("resume") != threads["alpha"]:
+            raise AssertionError("Resumed hook UUID differs from the thread that acknowledged the fresh prompt")
+        print(f"{kind}: startup and resume hook UUIDs match the session transcripts", flush=True)
         print(f"{kind}: notice sent after SIGKILL acknowledged before resume: {after_close}", flush=True)
         print(f"{kind}: closed-session notice present by manual resume: {after_resume}", flush=True)
         if not after_close and after_resume:
@@ -381,16 +538,21 @@ def main():
         for path in sorted({interpreter, base / "lib", base / sys.platlibdir}):
             if path.exists() and any(path.is_relative_to(root) for root in hidden):
                 python_mounts.extend(["--ro-bind", str(path), str(path)])
+        import websockets
+        websocket_package = str(Path(websockets.__file__).resolve().parent)
         command = ["bwrap", "--die-with-parent", "--unshare-pid", "--ro-bind", "/", "/",
                    "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/run",
                    "--tmpfs", "/home", "--tmpfs", "/root", "--tmpfs", "/mnt", *python_mounts,
                    "--ro-bind", str(repo), "/mnt/repo",
+                   "--ro-bind", websocket_package, "/mnt/pylib/websockets",
                    "--ro-bind", str(package), "/mnt/package",
                    "--ro-bind", str(realm), str(realm), "--chdir", "/mnt/repo", "--clearenv",
+                   "--setenv", "PYTHONPATH", "/mnt/pylib",
                    "--setenv", "PATH", f"{package_bin}:/usr/bin:/bin", "--setenv", "CODEX_MENTION_PROBE_NAMESPACE", "1",
                    "--", str(interpreter), "tests/codex_probe.py", str(realm)]
         os.execvp(command[0], command)
     os.umask(0o077)
+    print(subprocess.check_output(["codex", "--version"], text=True).strip(), flush=True)
     for shared in (False, True):
         diagnose(realm, shared)
 
