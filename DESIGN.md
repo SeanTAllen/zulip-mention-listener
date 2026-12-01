@@ -1,5 +1,7 @@
 # How a mention reaches a session
 
+The executable starts in `cmd/`. The Pony code in `listener/` reads the profile, manages the Zulip queue, and checks each event for a personal mention. The C code in `native/` calls libcurl for HTTPS requests and passes HTML start and end tags from the libxml2 SAX parser to Pony. A separate thread in the C code detects when the monitor's output pipe closes during a blocking call.
+
 ## Session and profile
 
 Claude Code starts one monitor per session from [the monitor configuration](monitors/monitors.json). The monitor runs `bin/zulip-mention-listener --claude`. The enrollment helper and the listener independently locate the same profile. Both take the SHA-256 digest of the UTF-8 string `claude:<session-id>` and use its lowercase hexadecimal form in the path below.
@@ -30,13 +32,15 @@ If Zulip returns HTTP 401, the listener reads the profile again. The site and bo
 
 ## Test boundaries
 
-Use `make contract` when changing the executable or replacing the implementation. It calls the checkout's executable through its command-line interface. Python unit tests can exercise internal behavior such as the retry schedule without waiting through each delay. A separate helper test checks the profile paths against the installed enrollment helper.
+`make test` builds the listener and runs its PonyTest suite. It also runs the Python process tests against the compiled executable. When the enrollment helper is installed, a separate test checks that the helper and listener use the same profile paths.
+
+Use `make contract` to check the executable's command-line behavior against local fixtures. Both `make contract` and `make acceptance` use the executable already in the checkout.
 
 Use `make acceptance` to test behavior that requires a real server or terminal client. The realm test sends direct and channel messages. It compares each emitted link with the expected URL. It then uses the recipient bot's credentials to fetch the message by ID through the Zulip API. The Claude test starts two sessions in one checkout, enrolls one after startup, and holds each busy in turn. It checks that the other session still receives a mention. After a clean exit and a forced kill, it resumes both sessions. It checks that each receives fresh mentions, that neither receives mentions sent during its absence, and that the killed session does not replay its pending mention. See [the test commands](README.md#run-the-tests).
 
 ### Test a replacement executable
 
-Set `candidate` to the absolute path of your prebuilt executable. The following commands install it in a temporary checkout and remove the Python listener from that checkout. Both suites then run against the replacement.
+Set `candidate` to the absolute path of your prebuilt executable. These commands install it in a temporary checkout, run both suites against it, and remove the checkout on exit.
 
 ```sh
 (
@@ -46,8 +50,7 @@ Set `candidate` to the absolute path of your prebuilt executable. The following 
   trap 'rm -rf -- "$checkout"' EXIT
   git clone https://github.com/seantallen-org/zulip-mention-listener.git "$checkout"
   cd "$checkout"
-  install -m 755 "$candidate" bin/zulip-mention-listener
-  rm -f listener.py
+  install -D -m 755 "$candidate" bin/zulip-mention-listener
   make contract
   make acceptance
 )

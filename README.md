@@ -2,9 +2,30 @@
 
 This Claude Code plugin delivers a link when someone mentions your session's bot in Zulip. An idle Claude session can act on the link immediately. In a busy session, Claude finishes the current turn first.
 
+## Build the listener
+
+Use Linux or WSL. The build requires the Pony compiler (`ponyc` 0.78.2), Make, a C compiler, and `pkg-config`. Install the development packages for libcurl 7.85.0 or later with its OpenSSL backend, OpenSSL 3 or later, and libxml2. On Ubuntu 24.04, install the system packages with these commands.
+
+```sh
+sudo apt update
+sudo apt install git curl lsb-release build-essential pkg-config libcurl4-openssl-dev libssl-dev libxml2-dev
+```
+
+Install [ponyup](https://github.com/ponylang/ponyup#install-ponyup) and add its `bin` directory to your path. Then install the compiler and build the listener.
+
+```sh
+ponyup update ponyc release 0.78.2
+ponyup select ponyc release 0.78.2
+git clone https://github.com/seantallen-org/zulip-mention-listener.git
+cd zulip-mention-listener
+make build
+```
+
+The plugin runs the compiled executable at `bin/zulip-mention-listener`. Only the test fixtures and test drivers use Python.
+
 ## Start listening
 
-Use Linux or WSL with Python 3.10 or later and an interactive Claude Code installation. The listener uses the Python standard library. For session enrollment, you also need the separate `zulip-enroll` helper configured for your Zulip service.
+Use an interactive Claude Code installation. Configure the separate `zulip-enroll` helper for your Zulip service.
 
 1. Start Claude from the checkout where you want to work. Give it the absolute path to **this plugin**. If you launch Claude from Codex, clear `CODEX_THREAD_ID` for this command so the helper enrolls the Claude session.
 
@@ -44,21 +65,15 @@ After a connection failure, the listener retries from its last event on the same
 
 ## Run the tests
 
-With Git, Make, Python 3.10 or later, and OpenSSL installed, you can run the fast tests from a fresh checkout.
-
-```sh
-git clone https://github.com/seantallen-org/zulip-mention-listener.git
-cd zulip-mention-listener
-make test
-```
-
-Run each test target from the plugin checkout. The tests use local credentials and a local model endpoint. You do not need a production Zulip profile or a model API token.
+Follow the build steps above. Install Python 3.10 or later and the `openssl` command for the test fixtures. Run each test target from the plugin checkout. The tests use local credentials and a local model endpoint. You do not need a production Zulip profile or a model API token.
 
 | Command | What it checks |
 | --- | --- |
-| `make test` | Python unit tests and command-line behavior. The enrollment helper test uses a local SSH stub. This one test skips if `zulip-enroll` is missing. |
-| `make contract` | Runs the executable as a separate process against local fixtures. Use this fast suite to check a replacement implementation. |
+| `make test` | Builds the listener and runs PonyTest and the Python process tests. The enrollment helper test uses a local SSH stub. It skips if `zulip-enroll` is missing. |
+| `make contract` | Runs the executable as a separate process against local fixtures. Use this fast suite to check its command-line behavior. |
 | `make acceptance` | Starts a disposable Zulip 13.3 realm. Checks message filtering with real bots, then tests idle delivery, busy delivery, session isolation, exit, forced kill, and resume in two real Claude Code sessions. Removes the test realm on exit. |
+
+`make contract` and `make acceptance` run the executable already at `bin/zulip-mention-listener`. To check a prebuilt replacement, follow [Test a replacement executable](DESIGN.md#test-a-replacement-executable).
 
 For acceptance, also install Bash, curl, a local Docker engine with Compose 2.24.4 or later, and Claude Code 2.1.333 on your path. The realm needs `localhost.localdomain` to resolve to loopback and network access to download the Compose template and container images. To install the tested Claude Code version with npm, run `npm install -g @anthropic-ai/claude-code@2.1.333`.
 

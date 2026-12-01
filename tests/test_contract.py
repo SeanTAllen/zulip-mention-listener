@@ -2,8 +2,12 @@ import base64
 import hashlib
 import json
 import os
+import select
+import signal
+import socket
 import subprocess
 import threading
+import time
 
 from scripted_zulip import EXECUTABLE, GROUP, PERSONAL, TEST_KEY, ScriptedZulip, message_event, start_server, write_profile
 
@@ -116,6 +120,26 @@ class ExecutableContract(ScriptedZulip):
                      (200, {"result": "success", "events": events})])
         self.assertEqual(self.notices, [f"Zulip mention: {self.site}/#narrow/id/810",
                                        f"Zulip mention: {self.site}/#narrow/id/817"])
+
+    def test_rate_limit_and_request_timeout_keep_queue_and_cursor(self):
+        attempts = []
+
+        def rate_limit():
+            attempts.append(time.monotonic())
+            return 429, {"retry-after": 2}
+
+        def request_timeout():
+            attempts.append(time.monotonic())
+            return 408, {}
+
+        self.listen([(200, {"is_bot": True, "user_id": 21}),
+                     (200, {"queue_id": "same", "last_event_id": 14}),
+                     rate_limit, request_timeout, (200, {"events": [message_event()]})])
+        polls = [r[2] for r in self.server.seen if r[1].endswith("/events")]
+        self.assertEqual(polls, [{"queue_id": "same", "last_event_id": "14"}] * 3 +
+                         [{"queue_id": "same", "last_event_id": "20"}])
+        self.assertGreaterEqual(attempts[1] - attempts[0], 1.9)
+        self.assertEqual(self.notices, [f"Zulip mention: {self.site}/#narrow/id/631"])
 
     def test_register_retry_expiry_and_replay(self):
         user = (200, {"result": "success", "is_bot": True, "user_id": 21})
@@ -231,3 +255,136 @@ class ExecutableContract(ScriptedZulip):
         write_profile(self.path, self.site)
         self.assertIn("certificate verification", self.listen([]))
         self.assertEqual(self.server.seen, [])
+
+    def test_certificate_must_match_host(self):
+        write_profile(self.path, self.site.replace("localhost", "127.0.0.1"), ca=self.cert)
+        self.assertIn("certificate verification", self.listen([]))
+        self.assertEqual(self.server.seen, [])
+
+    def test_permanent_error_stops_after_headers(self):
+        release_body = threading.Event()
+        self.server.actions = [(403, release_body)]
+        try:
+            result = subprocess.run([EXECUTABLE, "--profile", self.path], capture_output=True,
+                                    text=True, timeout=4)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("HTTP 403", result.stderr)
+        finally:
+            release_body.set()
+
+    def test_status_only_errors_ignore_incomplete_bodies(self):
+        for status, expected in [(400, "HTTP 400"), (401, "authentication")]:
+            with self.subTest(status=status):
+                self.server.actions.clear()
+                self.server.seen.clear()
+                reason = self.listen([(status, None)])
+                self.assertIn(expected, reason)
+                self.assertEqual(len(self.server.seen), 1)
+
+    def test_profile_accepts_universal_newlines_and_rejects_invalid_utf8(self):
+        original = self.path.read_bytes()
+        self.path.write_bytes(original.replace(b"\n", b"\r"))
+        self.assertIn("HTTP 418", self.listen([]))
+        self.server.seen.clear()
+        self.path.write_bytes(original + b"# invalid byte: \xff\n")
+        self.assertIn("profile", self.listen([]))
+        self.assertEqual(self.server.seen, [])
+
+    def test_failed_notice_write_stops_before_the_next_poll(self):
+        self.server.actions = [(200, {"is_bot": True, "user_id": 21}),
+                               (200, {"queue_id": "q", "last_event_id": -1}),
+                               (200, {"events": [message_event()]})]
+        with open("/dev/full", "wb", buffering=0) as full:
+            result = subprocess.run([EXECUTABLE, "--profile", self.path], stdout=full,
+                                    stderr=subprocess.PIPE, timeout=6)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(len(self.server.seen), 3)
+
+    def test_default_ca_file_from_environment(self):
+        write_profile(self.path, self.site)
+        env = dict(os.environ, SSL_CERT_FILE=str(self.cert))
+        result = subprocess.run([EXECUTABLE, "--profile", self.path], env=env,
+                                capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("HTTP 418", result.stderr)
+        self.assertEqual(len(self.server.seen), 1)
+
+    def test_explicit_profile_reads_from_a_pipe(self):
+        reader, writer = os.pipe()
+        try:
+            with os.fdopen(writer, "wb") as stream:
+                stream.write(self.path.read_bytes())
+            result = subprocess.run([EXECUTABLE, "--profile", f"/dev/fd/{reader}"],
+                                    pass_fds=(reader,), capture_output=True, text=True, timeout=5)
+            self.assertIn("HTTP 418", result.stderr)
+            self.assertEqual(len(self.server.seen), 1)
+        finally:
+            os.close(reader)
+
+    def test_explicit_profile_resolves_symlinks_before_parent_components(self):
+        leaf = self.folder / "actual" / "leaf"
+        leaf.mkdir(parents=True)
+        link = self.folder / "alias"
+        link.symlink_to(leaf, target_is_directory=True)
+        write_profile(leaf.parent / "profile", self.site, ca=self.cert)
+        self.path = link / ".." / "profile"
+        self.assertIn("HTTP 418", self.listen([]))
+        self.assertEqual(len(self.server.seen), 1)
+
+    def test_ctrl_c_stops_the_listener(self):
+        self.server.actions = [(503, {})]
+        with subprocess.Popen([EXECUTABLE, "--profile", self.path], stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE) as child:
+            try:
+                self.assertTrue(select.select([child.stderr], [], [], 5)[0])
+                self.assertIn(b"Retrying", child.stderr.readline())
+                child.send_signal(signal.SIGINT)
+                stdout, _ = child.communicate(timeout=3)
+                self.assertEqual(child.returncode, 0)
+                self.assertEqual(stdout, b"")
+            finally:
+                child.kill()
+
+    def test_cli_help_and_missing_option_value(self):
+        result = subprocess.run([EXECUTABLE, "--claude", "--help"], capture_output=True, text=True, timeout=3)
+        self.assertEqual(result.returncode, 0)
+        for option in ("--profile", "--claude", "--codex", "diagnostic"):
+            self.assertIn(option, result.stdout)
+        result = subprocess.run([EXECUTABLE, "--codex", "--claude"], capture_output=True, timeout=3)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, b"")
+
+    def test_refused_connection_reconnects(self):
+        with socket.socket() as endpoint:
+            endpoint.bind(("127.0.0.1", 0))
+            write_profile(self.path, f"https://localhost:{endpoint.getsockname()[1]}", ca=self.cert)
+            with subprocess.Popen([EXECUTABLE, "--profile", self.path], stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE) as child:
+                try:
+                    self.assertTrue(select.select([child.stderr], [], [], 5)[0])
+                    self.assertIn(b"Retrying", child.stderr.readline())
+                    endpoint.listen()
+                    endpoint.settimeout(5)
+                    connection, _ = endpoint.accept()
+                    connection.close()
+                finally:
+                    child.kill()
+
+    def test_session_exits_during_connection_backoff(self):
+        home = self.folder / "refused-test"
+        digest = hashlib.sha256(b"claude:refused").hexdigest()
+        path = home / ".config/pony-zulip/sessions" / digest / "zuliprc"
+        path.parent.mkdir(parents=True)
+        with socket.socket() as closed:
+            closed.bind(("127.0.0.1", 0))
+            write_profile(path, f"https://localhost:{closed.getsockname()[1]}", ca=self.cert)
+            env = {"HOME": str(home), "PATH": os.environ["PATH"], "CLAUDE_CODE_SESSION_ID": "refused"}
+            with subprocess.Popen([EXECUTABLE, "--claude"], env=env, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE) as child:
+                try:
+                    self.assertTrue(select.select([child.stderr], [], [], 5)[0], "no retry diagnostic")
+                    self.assertIn(b"Retrying", child.stderr.readline())
+                    child.stdout.close()
+                    self.assertEqual(child.wait(3), 0)
+                finally:
+                    child.kill()
