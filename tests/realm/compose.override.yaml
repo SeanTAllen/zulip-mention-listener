@@ -1,0 +1,49 @@
+services:
+  database:
+    restart: "no"
+    ports:
+      - "127.0.0.1:${FIXTURE_PORT:?}:443"
+  redis:
+    network_mode: "service:database"
+    restart: "no"
+  memcached:
+    network_mode: "service:database"
+    restart: "no"
+  rabbitmq:
+    network_mode: "service:database"
+    restart: "no"
+    environment:
+      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "+S 2:2"
+  zulip:
+    network_mode: "service:database"
+    restart: "no"
+    build: !reset null
+    ports: !reset []
+    volumes:
+      - ./certs:/data/certs/manual:ro
+    environment:
+      SETTING_REMOTE_POSTGRES_HOST: "127.0.0.1"
+      SETTING_MEMCACHED_LOCATION: "localhost:11211"
+      SETTING_RABBITMQ_HOST: "127.0.0.1"
+      SETTING_REDIS_HOST: "127.0.0.1"
+      CERTIFICATES: manual
+      SETTING_EXTERNAL_HOST: "localhost.localdomain:${FIXTURE_PORT:?}"
+      SETTING_ZULIP_ADMINISTRATOR: owner@example.com
+      SETTING_EMAIL_BACKEND: django.core.mail.backends.dummy.EmailBackend
+      SETTING_ZULIP_SERVICES_URL: http://127.0.0.1:1
+      SETTING_ZULIP_SERVICE_PUSH_NOTIFICATIONS: "False"
+      SETTING_ZULIP_SERVICE_SUBMIT_USAGE_STATISTICS: "False"
+
+secrets:
+  zulip__postgres_password:
+    environment: ZULIP__POSTGRES_PASSWORD
+  zulip__memcached_password:
+    environment: ZULIP__MEMCACHED_PASSWORD
+  zulip__redis_password:
+    environment: ZULIP__REDIS_PASSWORD
+  zulip__rabbitmq_password:
+    environment: ZULIP__RABBITMQ_PASSWORD
+  zulip__secret_key:
+    environment: ZULIP__SECRET_KEY
+  zulip__email_password:
+    environment: ZULIP__EMAIL_PASSWORD

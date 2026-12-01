@@ -1,0 +1,8 @@
+{
+  "name": "zulip-mention-listener",
+  "description": "Receive personal Zulip mentions in an enrolled session.",
+  "version": "0.1.0",
+  "author": {
+    "name": "seantallen-org"
+  }
+}
