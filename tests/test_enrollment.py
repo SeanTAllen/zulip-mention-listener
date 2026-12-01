@@ -1,4 +1,5 @@
 import base64
+import configparser
 import json
 import os
 from pathlib import Path
@@ -6,13 +7,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import unittest
-from unittest import mock
-
-import listener
+from scripted_zulip import EXECUTABLE, ScriptedZulip
 
 
-class Enrollment(unittest.TestCase):
+class Enrollment(ScriptedZulip):
     def test_profiles_returned_by_the_installed_helper(self):
         helper = shutil.which("zulip-enroll")
         if helper is None:
@@ -39,6 +37,18 @@ class Enrollment(unittest.TestCase):
                     result = subprocess.run([sys.executable, helper, "Fixture bot"], env={**env, variable: "same-id"},
                                             capture_output=True, text=True, timeout=10, check=True)
                     actual = Path(result.stdout.strip())
-                    with mock.patch.dict(os.environ, {"HOME": directory}):
-                        self.assertEqual(listener._session_profile(harness, "same-id"), actual)
-                    self.assertEqual(listener._Profile.load(actual).site, site)
+                    profile = configparser.ConfigParser(interpolation=None)
+                    profile.read(actual)
+                    self.assertEqual(profile["api"]["site"], site)
+                    contents = actual.read_bytes()
+                    self.assertEqual(contents.count(site.encode()), 1)
+                    actual.write_bytes(contents.replace(site.encode(), self.site.encode(), 1))
+                    email = "agent-" + "1" * 40 + "-bot@fixture.example"
+                    auth = "Basic " + base64.b64encode(f"{email}:{'a' * 32}".encode()).decode()
+                    args = ["--claude"] if harness == "claude" else ["--codex", "same-id"]
+                    child = subprocess.run([EXECUTABLE, *args], env={**env, variable: "same-id", "SSL_CERT_FILE": str(self.cert)},
+                                           capture_output=True, text=True, timeout=5)
+                    self.assertEqual(child.returncode, 1)
+                    self.assertIn("HTTP 418", child.stdout)
+                    self.assertEqual(self.server.seen, [("GET", "/api/v1/users/me", {}, auth)])
+                    self.server.seen.clear()

@@ -56,6 +56,11 @@ class _Endpoint(http.server.BaseHTTPRequestHandler):
         status, payload = action
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
+        if isinstance(payload, threading.Event):
+            self.send_header("Content-Length", "1")
+            self.end_headers()
+            payload.wait(10)
+            return
         if payload is None:
             self.send_header("Content-Length", "128")
             self.end_headers()

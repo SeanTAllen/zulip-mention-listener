@@ -2,7 +2,7 @@
 
 Use `bin/zulip-mention-listener` as the executable in the plugin configuration and in process-level tests.
 
-Run `make test` for the Python implementation. Run `make contract` for behavior visible through the executable. Keep contract tests independent of the implementation language. Use `make acceptance` to check delivery in real Zulip and Claude Code sessions. See the [test prerequisites](README.md#run-the-tests).
+Use `make build` to compile the listener. Run `make test` for PonyTest and the Python process tests. Keep contract tests independent of the implementation language. Run `make contract` to check the existing executable against local fixtures. Run `make acceptance` to check that executable in real Zulip and Claude Code sessions. See the [test prerequisites](README.md#run-the-tests).
 
 ## Writing style
 

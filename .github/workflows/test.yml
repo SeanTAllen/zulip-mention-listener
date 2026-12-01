@@ -11,17 +11,45 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - run: shellcheck bin/zulip-mention-listener tests/acceptance.sh tests/realm/realm.sh
-      - run: make test
+      - name: Install native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcurl4-openssl-dev libxml2-dev libssl-dev patchelf
+      - name: Install ponyc 0.78.2
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --show-error --silent --location --retry 3 \
+            https://github.com/ponylang/ponyc/releases/download/0.78.2/ponyc-x86-64-unknown-linux-ubuntu24.04.tar.gz -o ponyc.tar.gz
+          echo '7cf588a03ec498f481a11ebea76fff068efbee1e77f046399fc5b139a521ed73  ponyc.tar.gz' | sha256sum --check
+          mkdir ponyc
+          tar -xzf ponyc.tar.gz --strip-components=1 -C ponyc
+          echo "$RUNNER_TEMP/ponyc/bin" >> "$GITHUB_PATH"
+      - run: shellcheck tests/acceptance.sh tests/realm/realm.sh
+      - run: make test PONYC="ponyc --cpu=x86-64"
+      - name: Check that the listener uses the system library paths
+        run: |
+          paths=$(patchelf --print-rpath bin/zulip-mention-listener)
+          test -z "$paths"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zulip-mention-listener
+          path: bin/zulip-mention-listener
+          if-no-files-found: error
 
   acceptance:
+    needs: test
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: zulip-mention-listener
+          path: bin
+      - run: chmod +x bin/zulip-mention-listener
       - run: npm install --global @anthropic-ai/claude-code@2.1.333
       - run: claude plugin validate --strict .
       - name: Resolve the test realm on loopback
