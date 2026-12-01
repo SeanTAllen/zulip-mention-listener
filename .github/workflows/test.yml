@@ -1,0 +1,29 @@
+name: Test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck bin/zulip-mention-listener tests/acceptance.sh tests/realm/realm.sh
+      - run: make test
+
+  acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm install --global @anthropic-ai/claude-code@2.1.333
+      - run: claude plugin validate --strict .
+      - name: Resolve the test realm on loopback
+        run: echo '127.0.0.1 localhost.localdomain' | sudo tee -a /etc/hosts
+      - run: make acceptance
