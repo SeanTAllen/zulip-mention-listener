@@ -12,7 +12,17 @@ Claude Code starts one monitor per session from [the monitor configuration](moni
 
 The session ID comes from `CLAUDE_CODE_SESSION_ID`. Two Claude sessions in the same checkout can therefore use different bots. The monitor waits for the file if Claude starts before enrollment. Closing the monitor's output pipe ends the listener, including while it waits for enrollment or a Zulip event.
 
-The executable also accepts `--profile PATH` for immediate use with a bot profile. Its diagnostic mode, `--codex THREAD_ID`, waits for the profile with the digest of `codex:<thread-id>`. That mode prints notices to its caller. The Codex probe supplies its own delivery mechanism.
+The executable also accepts `--profile PATH` for immediate use with a bot profile. With `--codex THREAD_ID`, it waits for the profile with the digest of `codex:<thread-id>`. It prints notices to its caller. Both the Codex launcher and the diagnostic probe use this mode.
+
+### Codex launcher
+
+`bin/zulip-codex` starts a private Codex app server for each terminal. The server uses the caller's Codex home. The launcher connects the stock Codex terminal to the server through a Unix socket in a private directory. Two terminals can use the same checkout and Codex settings while listening for different bots.
+
+A worker subscribes to the server's thread events before the terminal starts. For a new session, the worker takes the ID from the first user thread the terminal creates. For `resume UUID`, it waits for the server to report the requested thread as idle or active. It then starts the listener for that ID. The worker keeps the same ID for the life of the terminal.
+
+The worker submits each mention to the selected thread over the private Unix socket. It uses `thread/queue/add`, the same request as `codex queue`. It passes the notice to `jq` on standard input to keep the link out of process arguments. The worker waits for a reply before submitting the next notice. If the server rejects a request or the reply times out, the worker stops forwarding without retrying. It reports forwarding failures and listener warnings on standard error. The server stays available to the terminal if forwarding stops.
+
+The worker receives a signal when the terminal process exits, including after a forced kill. It sends `SIGTERM` to its private process group to stop the listener and server. The worker gives its jobs a bounded time to exit. It removes the launcher directory and sends `SIGKILL` to any remaining processes in the group. If Codex itself requires `SIGKILL`, an inactive socket and lock can remain in its per-user daemon directory. Zulip messages sent while the listener is down stay in Zulip. Codex can process a notice it already accepted after the terminal exits or when the user resumes the thread.
 
 ## Event queue
 
@@ -58,7 +68,7 @@ Set `candidate` to the absolute path of your prebuilt executable. These commands
 
 ## Codex investigation
 
-Keep `bin/zulip-mention-listener --codex THREAD_ID` diagnostic on Codex 0.171.0. With `codex queue --thread THREAD_ID --message NOTICE`, a thread can process a Zulip mention after its terminal closes.
+Before adding the launcher, we tested what happens to a notice that Codex 0.171.0 accepts through `codex queue --thread THREAD_ID --message NOTICE`. The thread could process the notice after its terminal closed. The launcher permits that behavior.
 
 The probe sends a mention to a bot in a disposable Zulip realm. It submits the link from the listener to the bot's Codex thread. A local model echoes the link so the probe can count the notice and its acknowledgement in the transcript. See the [hosted transcript check](https://github.com/seantallen-org/zulip-mention-listener/actions/runs/46772368664). To reproduce the results, [run the Codex probe](README.md#run-the-codex-probe).
 
@@ -80,9 +90,9 @@ The probe started two `codex --remote` terminals in the same checkout. It connec
 
 Codex stores input from `codex queue` in a queue for the thread. The terminal keeps unsent keyboard input in its own queue. See the [server queue implementation](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/ext/queue/src/service.rs) and the [terminal input queue](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/tui/src/chatwidget/input_flow.rs#L175-L237).
 
-### What a live adapter needs
+### Delivery restricted to an open terminal
 
-Delivery must check that the intended terminal is still attached when the notice starts a turn. A busy thread must defer the notice until the human turn ends. If the terminal closes first, Codex must expire only the notice and preserve queued human input. The tested interfaces lack an operation that enforces these conditions together.
+The investigation also tested a stricter requirement. To restrict delivery to an open terminal, Codex would have to check that the intended terminal is still attached when the notice starts a turn. If the terminal closes first, Codex would have to expire only the notice and preserve queued human input. The tested interfaces lack an operation that enforces these conditions together.
 
 An earlier experiment tagged notices with queue metadata. Deleting a tagged notice preserved a queued human prompt. When the notice came first, Codex began processing it before the resume hook could delete it. Monitoring the terminal process has the same timing problem. Codex can dispatch the notice between the terminal's exit and the monitor's deletion request.
 

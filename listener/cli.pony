@@ -32,7 +32,7 @@ primitive Listener
           _Output.notice(usage + "\n\nListen for personal Zulip mentions.\n" +
             "  --profile PATH     Read the private zuliprc at PATH.\n" +
             "  --claude           Run as a Claude Code plugin monitor.\n" +
-            "  --codex THREAD_ID  Print notices for a Codex thread (diagnostic only).")
+            "  --codex THREAD_ID  Print notices for the Codex launcher or for diagnostics.")
           return
         end
         if (mode.size() > 0) and (mode != option) then error end

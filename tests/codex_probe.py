@@ -362,24 +362,20 @@ def shared_exit_probe(sock, home, work, env, args, cleanup, model, terminals, th
           flush=True)
 
 
-def diagnose(directory, shared):
-    realm = Realm(directory)
-    kind = "shared" if shared else "stock"
-    topic = "codex-" + uuid.uuid4().hex
-    with contextlib.ExitStack() as cleanup:
-        temp = Path(cleanup.enter_context(tempfile.TemporaryDirectory()))
-        work = temp / "checkout"
-        home = temp / "config"
-        for folder in (work, home, temp / "user", temp / "run"):
-            folder.mkdir(mode=0o700)
-        model = cleanup.enter_context(http.server.ThreadingHTTPServer(("127.0.0.1", 0), Responses))
-        model.holds = {}
-        threading.Thread(target=model.serve_forever, daemon=True).start()
-        cleanup.callback(model.shutdown)
-        env = {"PATH": os.environ["PATH"], "HOME": str(temp / "user"), "CODEX_HOME": str(home),
-               "XDG_RUNTIME_DIR": str(temp / "run"), "LANG": "C.UTF-8", "TERM": "xterm-256color",
-               "GIT_ALLOW_PROTOCOL": "file", "OPENAI_API_KEY": "dummy-loopback-model-key"}
-        (home / "config.toml").write_text(f'''model = "gpt-5.4"
+def model_fixture(cleanup):
+    temp = Path(cleanup.enter_context(tempfile.TemporaryDirectory()))
+    work = temp / "checkout"
+    home = temp / "config"
+    for folder in (work, home, temp / "user", temp / "run"):
+        folder.mkdir(mode=0o700)
+    model = cleanup.enter_context(http.server.ThreadingHTTPServer(("127.0.0.1", 0), Responses))
+    model.holds = {}
+    threading.Thread(target=model.serve_forever, daemon=True).start()
+    cleanup.callback(model.shutdown)
+    env = {"PATH": os.environ["PATH"], "HOME": str(temp / "user"), "CODEX_HOME": str(home),
+           "XDG_RUNTIME_DIR": str(temp / "run"), "LANG": "C.UTF-8", "TERM": "xterm-256color",
+           "GIT_ALLOW_PROTOCOL": "file", "OPENAI_API_KEY": "dummy-loopback-model-key"}
+    (home / "config.toml").write_text(f'''model = "gpt-5.4"
 model_provider = "fixture"
 check_for_update_on_startup = false
 approval_policy = "never"
@@ -397,6 +393,15 @@ wire_api = "responses"
 supports_websockets = false
 requires_openai_auth = false
 ''')
+    return temp, work, home, model, env
+
+
+def diagnose(directory, shared):
+    realm = Realm(directory)
+    kind = "shared" if shared else "stock"
+    topic = "codex-" + uuid.uuid4().hex
+    with contextlib.ExitStack() as cleanup:
+        temp, work, home, model, env = model_fixture(cleanup)
         hook_record = home / "session-start.json"
         hook = {"type": "command", "command": "cat > " + shlex.quote(str(hook_record))}
         (home / "hooks.json").write_text(json.dumps({"hooks": {"SessionStart": [{"hooks": [hook]}]}}))
@@ -518,11 +523,7 @@ requires_openai_auth = false
             print(f"{kind}: stale notice first acknowledged on manual resume", flush=True)
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Probe Codex queue delivery using disposable sessions.")
-    parser.add_argument("realm_directory", type=Path)
-    args = parser.parse_args()
-    realm = args.realm_directory.resolve()
+def enter_namespace(parser, realm, *, extra_tools=()):
     if os.environ.get("CODEX_MENTION_PROBE_NAMESPACE") != "1":
         for program in ("bwrap", "codex"):
             if not shutil.which(program):
@@ -540,17 +541,31 @@ def main():
                 python_mounts.extend(["--ro-bind", str(path), str(path)])
         import websockets
         websocket_package = str(Path(websockets.__file__).resolve().parent)
+        mounts = []
+        for name in extra_tools:
+            path = shutil.which(name)
+            if path is None:
+                parser.error(f"{name} must be on PATH")
+            mounts.extend(["--ro-bind", str(Path(path).resolve()), f"/mnt/tools/{name}"])
         command = ["bwrap", "--die-with-parent", "--unshare-pid", "--ro-bind", "/", "/",
                    "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/run",
                    "--tmpfs", "/home", "--tmpfs", "/root", "--tmpfs", "/mnt", *python_mounts,
                    "--ro-bind", str(repo), "/mnt/repo",
-                   "--ro-bind", websocket_package, "/mnt/pylib/websockets",
+                   "--ro-bind", websocket_package, "/mnt/pylib/websockets", *mounts,
                    "--ro-bind", str(package), "/mnt/package",
                    "--ro-bind", str(realm), str(realm), "--chdir", "/mnt/repo", "--clearenv",
                    "--setenv", "PYTHONPATH", "/mnt/pylib",
-                   "--setenv", "PATH", f"{package_bin}:/usr/bin:/bin", "--setenv", "CODEX_MENTION_PROBE_NAMESPACE", "1",
-                   "--", str(interpreter), "tests/codex_probe.py", str(realm)]
+                   "--setenv", "PATH", f"{package_bin}:/mnt/tools:/usr/bin:/bin", "--setenv", "CODEX_MENTION_PROBE_NAMESPACE", "1",
+                   "--", str(interpreter), f"tests/{Path(sys.argv[0]).name}", str(realm)]
         os.execvp(command[0], command)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Probe Codex queue delivery using disposable sessions.")
+    parser.add_argument("realm_directory", type=Path)
+    args = parser.parse_args()
+    realm = args.realm_directory.resolve()
+    enter_namespace(parser, realm)
     os.umask(0o077)
     print(subprocess.check_output(["codex", "--version"], text=True).strip(), flush=True)
     for shared in (False, True):
