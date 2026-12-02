@@ -1,0 +1,249 @@
+import json
+import os
+from pathlib import Path
+import select
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+from scripted_zulip import EXECUTABLE, ScriptedZulip, message_event
+
+
+ADAPTER = EXECUTABLE.with_name("zulip-agy")
+CONVERSATION = "6454762b-5e73-4500-900d-d94ad6217491"
+BOT = "Night Shift Bot"
+
+FAKE_COMMAND = """
+import json
+import os
+from pathlib import Path
+import sys
+import time
+
+name = Path(sys.argv[0]).name
+with open(name + ".jsonl", "a") as log:
+    print(json.dumps(sys.argv[1:]), file=log)
+if name == "zulip-enroll":
+    if os.environ.get("HOLD_ENROLLMENT"):
+        Path("enrolling").touch()
+        while not Path("release").exists():
+            time.sleep(0.01)
+    print(os.environ["PROFILE"])
+    sys.exit(int(os.environ.get("ENROLL_STATUS", "0")))
+if os.environ.get("HOLD_SEND"):
+    Path("sender.tmp").write_text(str(os.getpid()))
+    Path("sender.tmp").rename("sending")
+    time.sleep(30)
+print("sender response")
+print("sender-private-diagnostic", file=sys.stderr)
+sys.exit(int(os.environ.get("SEND_STATUS", "0")))
+"""
+
+
+class AntigravityAdapter(ScriptedZulip):
+    def setUp(self):
+        super().setUp()
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.work = Path(temp.name)
+        for name in ("zulip-enroll", "agentapi"):
+            program = self.work / name
+            program.write_text(f"#!{sys.executable}\n" + FAKE_COMMAND)
+            program.chmod(0o700)
+        self.env = {
+            "PATH": temp.name + os.pathsep + os.environ["PATH"],
+            "HOME": temp.name,
+            "ANTIGRAVITY_CONVERSATION_ID": CONVERSATION,
+            "ANTIGRAVITY_LS_ADDRESS": "fixture",
+            "ANTIGRAVITY_CSRF_TOKEN": "test-token",
+            "PROFILE": str(self.path),
+        }
+
+    def calls(self, command):
+        path = self.work / (command + ".jsonl")
+        if not path.exists():
+            return []
+        return [json.loads(line) for line in path.read_text().splitlines()]
+
+    def launch(self, *args, **env):
+        child = subprocess.Popen(
+            [ADAPTER, *args], cwd=self.work, env={**self.env, **env},
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True, start_new_session=True,
+        )
+
+        def stop():
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            child.wait(timeout=5)
+            child.stdout.close()
+            child.stderr.close()
+
+        self.addCleanup(stop)
+        return child
+
+    def finish(self, child):
+        stdout, stderr = child.communicate(timeout=8)
+        return child.returncode, stdout, stderr
+
+    def hold_enrollment(self):
+        owner = self.launch(BOT, HOLD_ENROLLMENT="1")
+        deadline = time.monotonic() + 5
+        while not (self.work / "enrolling").exists():
+            self.assertLess(time.monotonic(), deadline, "Enrollment did not start")
+            time.sleep(0.01)
+        return owner
+
+    def register(self, queue):
+        return 200, {"queue_id": queue, "last_event_id": -1}
+
+    def notice(self, message_id, conversation=CONVERSATION):
+        return ["send-message", conversation, f"Zulip mention: {self.site}/#narrow/id/{message_id}"]
+
+    def test_cli_validates_arguments_and_context_before_enrollment(self):
+        code, out, _ = self.finish(self.launch("--help", ANTIGRAVITY_CONVERSATION_ID=""))
+        self.assertEqual(code, 0)
+        self.assertIn("run_command", out)
+        for args in [(), ("",), ("two", "names")]:
+            with self.subTest(args=args):
+                code, _, err = self.finish(self.launch(*args))
+                self.assertEqual(code, 2)
+                self.assertIn("Usage", err)
+        for env in [{"ANTIGRAVITY_CONVERSATION_ID": ""},
+                    {"ANTIGRAVITY_CONVERSATION_ID": "../wrong"},
+                    {"ANTIGRAVITY_LS_ADDRESS": ""}, {"ANTIGRAVITY_CSRF_TOKEN": ""}]:
+            with self.subTest(env=env):
+                code, _, err = self.finish(self.launch(BOT, **env))
+                self.assertNotEqual(code, 0)
+                self.assertIn("run_command", err)
+        self.assertEqual(self.calls("zulip-enroll"), [])
+
+    def test_duplicate_during_enrollment_uses_one_queue_and_sends_once(self):
+        self.server.actions = [(200, {"is_bot": True, "user_id": 21}), self.register("first"),
+                               (200, {"events": [message_event(message_id=758)]}), (418, {})]
+        owner = self.hold_enrollment()
+        code, _, err = self.finish(self.launch(BOT))
+        self.assertNotEqual(code, 0)
+        self.assertIn("already", err)
+        self.assertEqual(self.calls("zulip-enroll"), [["--session", f"antigravity:{CONVERSATION}", "--", BOT]])
+        self.assertEqual(self.server.seen, [])
+        (self.work / "release").touch()
+        code, out, err = self.finish(owner)
+        self.assertNotEqual(code, 0)
+        self.assertIn("418", err)
+        self.assertEqual(out, "")
+        self.assertEqual([path for _, path, _, _ in self.server.seen].count("/api/v1/register"), 1)
+        self.assertEqual(self.calls("agentapi"), [self.notice(758)])
+
+    def test_other_conversation_can_listen_from_same_directory(self):
+        other = "0e58c751-e973-4145-a9b5-b3eff3b19e6a"
+        owner = self.hold_enrollment()
+        self.server.actions = [(200, {"is_bot": True, "user_id": 21}), self.register("other"),
+                               (200, {"events": [message_event(message_id=402)]}), (418, {})]
+        _, _, err = self.finish(self.launch(BOT, ANTIGRAVITY_CONVERSATION_ID=other))
+        self.assertIn("418", err)
+        self.assertEqual(self.calls("agentapi"), [self.notice(402, other)])
+        self.assertEqual(self.calls("zulip-enroll"), [
+            ["--session", f"antigravity:{CONVERSATION}", "--", BOT],
+            ["--session", f"antigravity:{other}", "--", BOT],
+        ])
+        (self.work / "release").touch()
+        self.finish(owner)
+
+    def test_killed_adapter_releases_blocked_enrollment(self):
+        owner = self.hold_enrollment()
+        children = Path(f"/proc/{owner.pid}/task/{owner.pid}/children").read_text().split()
+        self.assertEqual(len(children), 1)
+        pidfd = os.pidfd_open(int(children[0]))
+        self.addCleanup(os.close, pidfd)
+        owner.kill()
+        owner.wait(timeout=5)
+        self.assertTrue(select.select([pidfd], [], [], 4)[0], "Enrollment survived the adapter")
+
+        self.server.actions = [(418, {})]
+        code, _, err = self.finish(self.launch(BOT))
+        self.assertNotEqual(code, 0)
+        self.assertIn("418", err)
+        self.assertEqual(len(self.calls("zulip-enroll")), 2)
+
+    def test_failed_enrollment_releases_conversation(self):
+        code, _, _ = self.finish(self.launch(BOT, ENROLL_STATUS="23"))
+        self.assertNotEqual(code, 0)
+        self.assertEqual(self.server.seen, [])
+        self.server.actions = [(418, {})]
+        code, _, err = self.finish(self.launch(BOT))
+        self.assertNotEqual(code, 0)
+        self.assertIn("418", err)
+        self.assertEqual(len(self.calls("zulip-enroll")), 2)
+        self.assertEqual(self.calls("agentapi"), [])
+
+    def test_queue_gap_is_a_diagnostic_and_delivery_continues(self):
+        self.server.actions = [(200, {"is_bot": True, "user_id": 21}), self.register("lost"),
+                               (400, {"code": "BAD_EVENT_QUEUE_ID"}), self.register("fresh"),
+                               (200, {"events": [message_event(message_id=389)]}), (418, {})]
+        code, out, err = self.finish(self.launch(BOT))
+        self.assertNotEqual(code, 0)
+        self.assertIn("lost its event queue", err)
+        self.assertIn("418", err)
+        self.assertEqual(out, "")
+        self.assertEqual(self.calls("agentapi"), [self.notice(389)])
+
+    def test_failed_delivery_stops_before_next_notice(self):
+        self.server.actions = [(200, {"is_bot": True, "user_id": 21}), self.register("q"),
+                               (200, {"events": [message_event(20, 101), message_event(21, 102)]}),
+                               (418, {})]
+        code, _, err = self.finish(self.launch(BOT, SEND_STATUS="9"))
+        self.assertNotEqual(code, 0)
+        self.assertIn("delivery", err)
+        self.assertNotIn("sender-private-diagnostic", err)
+        self.assertEqual(self.calls("agentapi"), [self.notice(101)])
+
+    def test_killed_adapter_stops_a_blocked_sender(self):
+        self.server.actions = [(200, {"is_bot": True, "user_id": 21}), self.register("q"),
+                               (200, {"events": [message_event()]}), (418, {})]
+        owner = self.launch(BOT, HOLD_SEND="1")
+        sending = self.work / "sending"
+        deadline = time.monotonic() + 5
+        while not sending.exists():
+            self.assertLess(time.monotonic(), deadline, "The sender did not start")
+            time.sleep(0.01)
+        pidfd = os.pidfd_open(int(sending.read_text()))
+        self.addCleanup(os.close, pidfd)
+        owner.kill()
+        owner.wait(timeout=5)
+        self.assertTrue(select.select([pidfd], [], [], 4)[0], "Sender survived the adapter")
+
+    def test_killed_adapter_stops_polling_listener_and_releases_conversation(self):
+        polling = threading.Event()
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def blocked_poll():
+            polling.set()
+            release.wait(15)
+            return None
+
+        self.server.actions = [(200, {"is_bot": True, "user_id": 21}), self.register("q"), blocked_poll]
+        owner = self.launch(BOT)
+        self.assertTrue(polling.wait(5), "Listener did not poll")
+        children = Path(f"/proc/{owner.pid}/task/{owner.pid}/children").read_text().split()
+        listeners = [int(pid) for pid in children if Path(f"/proc/{pid}/exe").resolve() == EXECUTABLE]
+        self.assertEqual(len(listeners), 1)
+        pidfd = os.pidfd_open(listeners[0])
+        self.addCleanup(os.close, pidfd)
+        owner.kill()
+        owner.wait(timeout=5)
+        self.assertTrue(select.select([pidfd], [], [], 4)[0], "Listener survived the adapter")
+        release.set()
+
+        self.server.actions = [(200, {"is_bot": True, "user_id": 21}), self.register("resumed"),
+                               (200, {"events": [message_event(message_id=607)]}), (418, {})]
+        code, _, err = self.finish(self.launch(BOT))
+        self.assertNotEqual(code, 0)
+        self.assertIn("418", err)
+        self.assertEqual(self.calls("agentapi"), [self.notice(607)])

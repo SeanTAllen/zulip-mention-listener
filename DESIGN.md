@@ -24,6 +24,16 @@ The worker submits each mention to the selected thread over the private Unix soc
 
 The worker receives a signal when the terminal process exits, including after a forced kill. It sends `SIGTERM` to its private process group to stop the listener and server. The worker gives its jobs a bounded time to exit. It removes the launcher directory and sends `SIGKILL` to any remaining processes in the group. If Codex itself requires `SIGKILL`, an inactive socket and lock can remain in its per-user daemon directory. Zulip messages sent while the listener is down stay in Zulip. Codex can process a notice it already accepted after the terminal exits or when the user resumes the thread.
 
+### Antigravity CLI
+
+Antigravity starts `bin/zulip-agy` as a daemon through its `run_command` tool. The daemon takes a lock for the conversation before it runs `zulip-enroll --session "antigravity:<conversation UUID>"`. This prevents a second daemon from enrolling or listening for the same conversation at the same time. The helper returns the private profile path. The daemon passes that path to the listener with `--profile`.
+
+For each mention, the daemon calls `agentapi send-message` with its own conversation ID and the notice. The command uses the credentials that Antigravity supplies to `run_command`. Antigravity delivers the notice as a system notification. The URL appears briefly in local process arguments. The daemon reports queue warnings in its output. If it cannot confirm delivery, it reports the failure and stops.
+
+Antigravity can deliver a waiting notice at the next model step in the same turn. The acceptance test holds a model response open while the other conversation acknowledges its own mention. When the test releases the response, the model calls a tool. Antigravity includes the waiting mention with the tool result. [Test Antigravity CLI](README.md#test-antigravity-cli)
+
+Exiting the terminal stops the listener. A notice that Antigravity already accepted can remain in the conversation. Resuming the conversation and starting the daemon again opens a new queue for the same bot.
+
 ## Event queue
 
 The listener fetches `GET /api/v1/users/me` to confirm the profile belongs to a bot and get its numeric user ID. It verifies the HTTPS certificate and refuses redirects. It registers a Zulip queue for new message events with the `is:mentioned` filter and rendered message content. Registration supplies the queue ID and starting event ID. The listener uses these values to poll `GET /api/v1/events`.
