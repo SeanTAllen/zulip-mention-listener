@@ -27,7 +27,7 @@ jobs:
           mkdir ponyc
           tar -xzf ponyc.tar.gz --strip-components=1 -C ponyc
           echo "$RUNNER_TEMP/ponyc/bin" >> "$GITHUB_PATH"
-      - run: shellcheck bin/zulip-codex bin/zulip-codex-worker tests/acceptance.sh tests/realm/realm.sh
+      - run: shellcheck bin/zulip-agy bin/zulip-codex bin/zulip-codex-worker tests/acceptance.sh tests/realm/realm.sh
       - run: make test PONYC="ponyc --cpu=x86-64"
       - name: Check that the listener uses the system library paths
         run: |
@@ -98,3 +98,30 @@ jobs:
             --workdir /work --env HOME=/tmp --env CODEX_MENTION_PROBE_NAMESPACE=1 \
             --env PATH=/opt/codex/bin:/opt/test-tools:/usr/local/bin:/usr/bin:/bin \
             zulip-codex-test python tests/codex_launcher_acceptance.py "$fixture"
+
+  agy-acceptance:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: zulip-mention-listener
+          path: bin
+      - name: Install Antigravity CLI 1.5.21
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.21-6662629461196800/linux-x64/cli_linux_x64.tar.gz -o agy.tar.gz
+          echo 'bc704c0539f15dcf6f9b0661a68a2a5c18d63ef5e87061b677200e0c2f44cb93ab8920fd3db609cd54b061559620734955112fdc64900ddaa7c48ad621dc06ae  agy.tar.gz' | sha512sum --check
+          mkdir agy-bin
+          tar -xzf agy.tar.gz -C agy-bin antigravity
+          mv agy-bin/antigravity agy-bin/agy
+          echo "$RUNNER_TEMP/agy-bin" >> "$GITHUB_PATH"
+      - name: Test two Antigravity conversations against Zulip
+        run: |
+          chmod +x bin/zulip-mention-listener
+          echo '127.0.0.1 localhost.localdomain' | sudo tee -a /etc/hosts
+          fixture=$(tests/realm/realm.sh up)
+          trap 'tests/realm/realm.sh down "$fixture"' EXIT
+          python3 tests/agy_acceptance.py "$fixture"

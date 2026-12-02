@@ -1,6 +1,6 @@
 # Zulip mention listener
 
-The listener delivers a link when someone mentions your session's bot in Zulip. Use the Claude Code plugin or start Codex with the Linux launcher. An idle session can act on the link immediately. A busy session finishes its current turn first.
+The listener delivers a link when someone mentions your session's bot in Zulip. Use the Claude Code plugin, the Codex launcher, or an interactive Antigravity CLI session. An idle session can act on the link immediately. A busy Claude Code or Codex session finishes its current turn first. Antigravity can deliver a waiting link at the next model step, which can occur before the current turn ends.
 
 ## Build the listener
 
@@ -75,6 +75,25 @@ Each launcher listens for the thread it opens. Using `/new` or `/resume` inside 
 
 Closing the terminal stops the listener. If the launcher has already submitted a link to Codex, Codex can process it after exit or on resume.
 
+### Antigravity CLI
+
+Use Antigravity CLI (`agy`) 1.5.21 on Linux. Build the listener with `make build` and configure `zulip-enroll` for your Zulip service. Install Bash, GNU coreutils, and the `flock` and `setpriv` commands from util-linux. [Antigravity CLI installer](https://antigravity.google/cli)
+
+1. Start `agy` in the checkout where you want to work. Keep your usual approval settings.
+
+2. Enter this prompt in the conversation. Replace the example path with the absolute path to your listener checkout. Choose a display name for your bot.
+
+   ```text
+   Use run_command with IsDaemon set to true and WaitMsBeforeAsync set to 500.
+   Run the following command exactly as shown.
+   "/absolute/path/to/zulip-mention-listener/bin/zulip-agy" "Compiler review"
+   Show me the daemon output when it says "Listening for Zulip mentions."
+   ```
+
+3. When the listener reports that it is ready, mention the bot in Zulip. The conversation receives the link as a system notification. Check the daemon output for queue warnings or delivery failures.
+
+Before exiting, ask `agy` to run `printenv ANTIGRAVITY_CONVERSATION_ID` and save the UUID. Exiting stops the listener. To reuse the same bot, run `agy --conversation UUID` with the saved ID and repeat step 2. The new queue receives mentions sent after registration. A link that Antigravity already accepted can remain in the conversation.
+
 ### Listen from a shell
 
 You can use a private Zulip bot profile directly. Use this option if you have a bot profile already or if you enrolled with `zulip-enroll --session`. That helper option creates a profile separate from the one for the Claude session. Run the executable from the plugin checkout and give it the path to the profile.
@@ -95,7 +114,7 @@ After a connection failure, the listener retries from its last event on the same
 
 Follow the build steps above. Install Python 3.10 or later and the `openssl` command for the test fixtures. Run each test target from the plugin checkout. The tests use local credentials and a local model endpoint. You do not need a production Zulip profile or a model API token.
 
-`make test` also requires Bash, `jq`, `setsid`, and `setpriv` for the launcher tests. Those tests supply their own `codex` and `websocat` commands.
+`make test` also requires Bash, GNU coreutils, `jq`, and the util-linux commands `flock`, `setsid`, and `setpriv`. The launcher tests supply their own `codex` and `websocat` commands. ShellCheck is optional.
 
 | Command | What it checks |
 | --- | --- |
@@ -108,6 +127,19 @@ Follow the build steps above. Install Python 3.10 or later and the `openssl` com
 For acceptance, also install Bash, curl, a local Docker engine with Compose 2.24.4 or later, and Claude Code 2.1.333 on your path. The realm needs `localhost.localdomain` to resolve to loopback and network access to download the Compose template and container images. To install the tested Claude Code version with npm, run `npm install -g @anthropic-ai/claude-code@2.1.333`.
 
 See [the design](DESIGN.md) for the session profile convention, delivery rules, and test boundaries.
+
+### Test Antigravity CLI
+
+Install `agy` 1.5.21, Bash, GNU coreutils, util-linux, Python 3.10 or later, OpenSSL, and curl. Set up Docker, Compose, and the loopback hostname as described under [Run the tests](#run-the-tests). The fixture supplies its own `zulip-enroll` stub. You can leave enrollment unconfigured. Run `make build` from the listener checkout. Then run these commands to test two real `agy` terminals with a disposable Zulip realm and a scripted local model endpoint.
+
+```sh
+(
+  set -e
+  fixture=$(tests/realm/realm.sh up)
+  trap 'tests/realm/realm.sh down "$fixture"' EXIT
+  python3 tests/agy_acceptance.py "$fixture"
+)
+```
 
 ### Test the Codex launcher
 

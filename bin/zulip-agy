@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+set -eu
+
+usage() {
+  printf '%s\n' 'Usage: zulip-agy "Bot display name"' \
+    'Start this command as a daemon with the Antigravity CLI run_command tool.'
+}
+
+if [[ $# == 1 && ( $1 == -h || $1 == --help ) ]]; then usage; exit 0; fi
+if [[ $# != 1 || -z $1 ]]; then usage >&2; exit 2; fi
+
+conversation=${ANTIGRAVITY_CONVERSATION_ID:-}
+if [[ ! $conversation =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ||
+      -z ${ANTIGRAVITY_LS_ADDRESS:-} || -z ${ANTIGRAVITY_CSRF_TOKEN:-} ]]; then
+  echo 'Start zulip-agy inside the Antigravity CLI with run_command.' >&2
+  exit 1
+fi
+listener=$(dirname -- "$(realpath -- "${BASH_SOURCE[0]}")")/zulip-mention-listener
+if [[ ! -x $listener ]]; then
+  echo 'Build the listener with make build before starting zulip-agy.' >&2
+  exit 1
+fi
+for command in agentapi zulip-enroll flock setpriv timeout; do
+  if ! command -v "$command" >/dev/null; then
+    echo "zulip-agy requires $command on PATH." >&2
+    exit 1
+  fi
+done
+
+umask 077
+lock_dir=$HOME/.cache/zulip-mention-listener
+mkdir -p -- "$lock_dir"
+exec 9>"$lock_dir/agy-${conversation,,}.lock"
+if ! flock -n 9; then
+  echo 'A listener already owns this Antigravity conversation.' >&2
+  exit 1
+fi
+
+run_child() {
+  # The worker can exit before setpriv installs the parent death signal.
+  # shellcheck disable=SC2016
+  exec setpriv --pdeathsig TERM -- sh -c '
+    [ "$PPID" = "$1" ] || exit 1
+    shift
+    exec "$@"
+  ' sh "$$" "$@" 9>&-
+}
+
+profile=$(run_child zulip-enroll --session "antigravity:$conversation" -- "$1")
+exec {notices}< <(run_child "$listener" --profile "$profile")
+listener_pid=$!
+trap 'kill "$listener_pid" 2>/dev/null || true; wait "$listener_pid" 2>/dev/null || true' EXIT
+trap 'exit 1' HUP INT TERM
+while IFS= read -r -u "$notices" line; do
+  case $line in
+    'Zulip mention: https://'*)
+      if ! (run_child timeout --foreground -k 2 20 agentapi send-message "$conversation" "$line") </dev/null >/dev/null 2>&1; then
+        echo 'Could not confirm mention delivery. Check Zulip before starting the listener again.' >&2
+        exit 1
+      fi ;;
+    *) printf '%s\n' "$line" >&2 ;;
+  esac
+done
+trap - EXIT
+wait "$listener_pid"

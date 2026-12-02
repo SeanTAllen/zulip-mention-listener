@@ -128,9 +128,9 @@ class Tui:
     def exit_normally(self):
         self.type_prompt("/exit")
         if not wait_for(lambda: self._reap(os.WNOHANG), timeout=10):
-            raise TimeoutError(f"Codex did not exit. {self.last_screen()}")
+            raise TimeoutError(f"The terminal client did not exit. {self.last_screen()}")
         if self.exit_code != 0:
-            raise RuntimeError(f"Expected a normal Codex exit, got {self.exit_code}")
+            raise RuntimeError(f"The terminal client exited with status {self.exit_code}")
 
     def _reap(self, options):
         pid, status = os.waitpid(self.pid, options)
