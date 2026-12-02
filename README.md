@@ -1,6 +1,6 @@
 # Zulip mention listener
 
-This Claude Code plugin delivers a link when someone mentions your session's bot in Zulip. An idle Claude session can act on the link immediately. In a busy session, Claude finishes the current turn first.
+The listener delivers a link when someone mentions your session's bot in Zulip. Use the Claude Code plugin or start Codex with the Linux launcher. An idle session can act on the link immediately. A busy session finishes its current turn first.
 
 ## Build the listener
 
@@ -25,6 +25,8 @@ The plugin runs the compiled executable at `bin/zulip-mention-listener`. Only th
 
 ## Start listening
 
+### Claude Code
+
 Use an interactive Claude Code installation. Configure the separate `zulip-enroll` helper for your Zulip service.
 
 1. Start Claude from the checkout where you want to work. Give it the absolute path to **this plugin**. If you launch Claude from Codex, clear `CODEX_THREAD_ID` for this command so the helper enrolls the Claude session.
@@ -47,6 +49,32 @@ Use an interactive Claude Code installation. Configure the separate `zulip-enrol
 
 The plugin waits for enrollment, then registers for new messages. To listen again after exit, resume the same Claude session with the same plugin directory. Each run starts with a new Zulip event queue. Messages from before registration stay in Zulip.
 
+### Codex
+
+Build the listener and configure the separate `zulip-enroll` helper for your Zulip service. The launcher requires Linux, Bash, `jq`, and the `setsid` and `setpriv` commands from util-linux. Put the `websocat` executable for your processor on your path. [Download websocat 1.14.1](https://github.com/vi/websocat/releases/tag/v1.14.1)
+
+Download `codex-package-<architecture>-unknown-linux-musl.tar.gz` for your processor. Extract the archive and put its `bin` directory on your path. [Codex 0.171.0 release](https://github.com/openai/codex/releases/tag/rust-v0.171.0)
+
+1. From the checkout where you want to work, start the launcher with its absolute path. It opens an interactive Codex terminal with your usual settings and credentials.
+
+   ```sh
+   /absolute/path/to/zulip-mention-listener/bin/zulip-codex
+   ```
+
+2. In that terminal, ask Codex to run `zulip-enroll "Compiler review"`. The listener waits for the bot profile, then registers with Zulip. Wait for `Listening for Zulip mentions.` before sending the first mention.
+
+3. Mention the bot in Zulip. Codex receives the message link in its own turn. The launcher sends no reply to Zulip.
+
+To get the thread ID, ask Codex to run `printenv CODEX_THREAD_ID` before you exit. To resume listening with the same bot, use that ID in place of `UUID`. The launcher reuses the thread's profile and registers a fresh Zulip queue. Wait for `Listening for Zulip mentions.` before sending another mention.
+
+```sh
+/absolute/path/to/zulip-mention-listener/bin/zulip-codex resume UUID
+```
+
+Each launcher listens for the thread it opens. Using `/new` or `/resume` inside the terminal leaves mentions directed to the original thread. Start a separate launcher for another thread. Keep only one launcher open for each thread. If two launchers listen for the same thread, both can forward the same mention.
+
+Closing the terminal stops the listener. If the launcher has already submitted a link to Codex, Codex can process it after exit or on resume.
+
 ### Listen from a shell
 
 You can use a private Zulip bot profile directly. Use this option if you have a bot profile already or if you enrolled with `zulip-enroll --session`. That helper option creates a profile separate from the one for the Claude session. Run the executable from the plugin checkout and give it the path to the profile.
@@ -67,6 +95,8 @@ After a connection failure, the listener retries from its last event on the same
 
 Follow the build steps above. Install Python 3.10 or later and the `openssl` command for the test fixtures. Run each test target from the plugin checkout. The tests use local credentials and a local model endpoint. You do not need a production Zulip profile or a model API token.
 
+`make test` also requires Bash, `jq`, `setsid`, and `setpriv` for the launcher tests. Those tests supply their own `codex` and `websocat` commands.
+
 | Command | What it checks |
 | --- | --- |
 | `make test` | Builds the listener and runs PonyTest and the Python process tests. The enrollment helper test uses a local SSH stub. It skips if `zulip-enroll` is missing. |
@@ -79,9 +109,9 @@ For acceptance, also install Bash, curl, a local Docker engine with Compose 2.24
 
 See [the design](DESIGN.md) for the session profile convention, delivery rules, and test boundaries.
 
-### Run the Codex probe
+### Test the Codex launcher
 
-The probe checks when Codex processes a Zulip mention and what happens to queued input when a terminal closes. Run it on Linux from the plugin checkout with the compiled listener. Use the local Docker engine, Compose, Bash, curl, OpenSSL, and loopback hostname described above. For this probe, also install Bubblewrap (`bwrap`) and Python 3.14 with `venv` support. Download the `codex-package-<architecture>-unknown-linux-musl.tar.gz` archive for your processor. Extract it and add its `bin` directory to your path. See the [Codex 0.171.0 release](https://github.com/openai/codex/releases/tag/rust-v0.171.0).
+The launcher acceptance test opens two Codex terminals in the same checkout. It sends real Zulip mentions and uses a local model to acknowledge them. Install the [launcher tools](#codex) and the local Docker engine, Compose, curl, OpenSSL, and loopback hostname described above. The fixture supplies its own bot profiles. You can run this test without configuring `zulip-enroll`. Also install Bubblewrap (`bwrap`) and Python 3.14 with `venv` support. Run these commands from the plugin checkout.
 
 ```sh
 python3.14 -m venv "$HOME/.venvs/zulip-codex-probe"
@@ -90,8 +120,10 @@ python3.14 -m venv "$HOME/.venvs/zulip-codex-probe"
   set -e
   fixture=$(tests/realm/realm.sh up)
   trap 'tests/realm/realm.sh down "$fixture"' EXIT
-  "$HOME/.venvs/zulip-codex-probe/bin/python" tests/codex_probe.py "$fixture"
+  "$HOME/.venvs/zulip-codex-probe/bin/python" tests/codex_launcher_acceptance.py "$fixture"
 )
 ```
 
-The probe sends real mentions in the disposable realm and uses a local model to acknowledge them. It prints the thread IDs and the counts of messages and acknowledgements before and after resume. Compare the counts with the [Codex investigation](DESIGN.md#codex-investigation). The probe can exit successfully with different counts.
+### Run the Codex probe
+
+To reproduce the earlier queue investigation, run the same commands as for the launcher acceptance test, with `tests/codex_probe.py` in place of `tests/codex_launcher_acceptance.py`. The probe prints the thread IDs and the counts of messages and acknowledgements before and after resume. Compare the counts with the [Codex investigation](DESIGN.md#codex-investigation). The probe can exit successfully with different counts.

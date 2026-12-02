@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+set -eu
+
+usage() {
+  printf '%s\n' 'Usage: zulip-codex [resume THREAD_UUID]' \
+    'Start an interactive Codex session with Zulip mentions, or resume a saved thread.'
+}
+
+case $# in
+  0) thread='' ;;
+  1) if [[ $1 == --help || $1 == -h ]]; then usage; exit 0; fi
+     usage >&2; exit 2 ;;
+  2) if [[ $1 != resume || ! $2 =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]]; then
+       usage >&2; exit 2
+     fi
+     thread=${2,,} ;;
+  *) usage >&2; exit 2 ;;
+esac
+
+bin_dir=$(dirname -- "$(realpath -- "${BASH_SOURCE[0]}")")
+if [[ ! -x "$bin_dir/zulip-mention-listener" ]]; then
+  echo 'Build the listener with make build before starting zulip-codex.' >&2
+  exit 1
+fi
+for program in codex jq websocat setsid setpriv; do
+  if ! command -v "$program" >/dev/null; then
+    echo "zulip-codex requires $program on PATH." >&2
+    exit 1
+  fi
+done
+
+if ! IFS= read -r -t 30 endpoint < <(
+  exec setsid setpriv --pdeathsig TERM -- "$bin_dir/zulip-codex-worker" "$$" "$thread" </dev/null
+); then
+  echo 'zulip-codex could not start its private Codex server.' >&2
+  exit 1
+fi
+
+if [[ -n $thread ]]; then
+  exec codex --remote "$endpoint" resume "$thread"
+fi
+exec codex --remote "$endpoint"
