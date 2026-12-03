@@ -1,0 +1,34 @@
+param([string]$Channel, [string]$Version, [string]$Architecture, [string]$Cpu)
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+
+$bootstrap = 'f04999d50642bde145c05b556df6b8f413b039ba'
+$installer = Join-Path $env:RUNNER_TEMP 'ponyup-init.ps1'
+Invoke-WebRequest "https://raw.githubusercontent.com/ponylang/ponyup/$bootstrap/ponyup-init.ps1" -OutFile $installer
+& $installer -SetPath $false
+$env:PATH = "$env:LOCALAPPDATA\ponyup\bin;$env:PATH"
+ponyup update ponyc $Channel $Version
+ponyc --version
+
+$deps = Join-Path $env:RUNNER_TEMP "listener-deps/$Architecture-windows"
+New-Item -Type Directory -Force build, dist, build/package | Out-Null
+$sources = (Get-ChildItem native/*.c).FullName
+cl /nologo /std:c11 /O2 /MD /D_CRT_SECURE_NO_WARNINGS "/I$deps/include" "/I$deps/include/libxml2" /c $sources /Fobuild\
+lib /nologo /out:build/zml.lib (Get-ChildItem build/*.obj).FullName
+
+# Match vcpkg import libraries to the names in Pony's link directives.
+foreach ($library in 'curl','ssl','crypto','xml2') {
+  $import = @("$deps/lib/$library.lib", "$deps/lib/lib$library.lib") | Where-Object { Test-Path $_ } | Select-Object -First 1
+  if (!$import) { throw "Missing $library import library in $deps/lib" }
+  Copy-Item $import "build/$library.lib"
+}
+$major = (Select-String '^#\s*define\s+OPENSSL_VERSION_MAJOR\s+(\d+)' "$deps/include/openssl/opensslv.h").Matches.Groups[1].Value
+ponyc "-Dopenssl_$major.0.x" "--cpu=$Cpu" -L "$PWD/build" -o build/package -b zulip-mention-listener cmd
+Copy-Item "$deps/bin/*.dll" build/package/
+$machine = if ($Architecture -eq 'arm64') { 'AA64' } else { '8664' }
+if (!(dumpbin /headers build/package/zulip-mention-listener.exe | Select-String "^\s*$machine machine")) {
+  throw "Unexpected executable architecture for $Architecture"
+}
+$crt = Join-Path $env:VCToolsRedistDir "$Architecture/Microsoft.VC*.CRT"
+Copy-Item "$crt/vcruntime*.dll" build/package/
+Compress-Archive build/package/*.exe, build/package/*.dll "dist/zulip-mention-listener-windows-$Architecture-ponyc-$Version.zip"

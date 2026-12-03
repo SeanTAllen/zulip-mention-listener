@@ -1,0 +1,135 @@
+name: Build listener
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '37 8 * * *'
+  workflow_dispatch:
+    inputs:
+      compiler:
+        type: choice
+        description: Pony compiler
+        options: [release, nightly]
+        default: release
+
+permissions:
+  contents: read
+
+jobs:
+  compiler:
+    runs-on: ubuntu-latest
+    outputs:
+      channel: ${{ steps.compiler.outputs.channel }}
+      version: ${{ steps.compiler.outputs.version }}
+    steps:
+      - id: compiler
+        env:
+          NIGHTLY: ${{ github.event_name == 'schedule' || inputs.compiler == 'nightly' }}
+        run: |
+          if [[ "$NIGHTLY" == true ]]; then
+            echo channel=nightly >> "$GITHUB_OUTPUT"
+            date -u +version=%Y%m%d >> "$GITHUB_OUTPUT"
+          else
+            echo channel=release >> "$GITHUB_OUTPUT"
+            echo version=0.78.2 >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: compiler
+    name: ${{ matrix.target }} (${{ needs.compiler.outputs.channel }} ${{ needs.compiler.outputs.version }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: linux-x64-musl, runner: ubuntu-24.04, arch: x64, cpu: x86-64}
+          - {target: linux-arm64-musl, runner: ubuntu-24.04-arm, arch: arm64, cpu: generic}
+          - {target: macos-x64, runner: macos-15-intel, arch: x64, cpu: x86-64}
+          - {target: macos-arm64, runner: macos-15, arch: arm64, cpu: apple-m1}
+          - {target: windows-x64, runner: windows-2025, arch: x64, cpu: x86-64}
+          - {target: windows-arm64, runner: windows-11-arm, arch: arm64, cpu: generic}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      CHANNEL: ${{ needs.compiler.outputs.channel }}
+      VERSION: ${{ needs.compiler.outputs.version }}
+      ARCH: ${{ matrix.arch }}
+      CPU: ${{ matrix.cpu }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build with musl
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        if: runner.os == 'Linux'
+        run: |
+          docker run --rm -e GITHUB_TOKEN -v "$PWD:/work" -w /work alpine:3.24 \
+            sh .github/scripts/build-linux.sh "$CHANNEL" "$VERSION" "$CPU" "$ARCH"
+      - name: Build with the macOS SDK
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        if: runner.os == 'macOS'
+        run: bash .github/scripts/build-macos.sh "$CHANNEL" "$VERSION" "$CPU" "$ARCH"
+      - name: Set up MSVC
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+        with:
+          arch: ${{ matrix.arch }}
+      - name: Identify the vcpkg package versions
+        if: runner.os == 'Windows'
+        id: vcpkg
+        shell: pwsh
+        run: |
+          $revision = git -C $env:VCPKG_INSTALLATION_ROOT rev-parse HEAD
+          "revision=$revision" >> $env:GITHUB_OUTPUT
+      - uses: actions/cache/restore@v4
+        if: runner.os == 'Windows'
+        id: libraries
+        with:
+          path: ${{ runner.temp }}/listener-deps
+          key: listener-deps-v1-${{ matrix.arch }}-${{ steps.vcpkg.outputs.revision }}
+      - name: Install the Windows libraries
+        if: runner.os == 'Windows' && steps.libraries.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $triplet = "$env:ARCH-windows"
+          $overlay = New-Item -ItemType Directory "$env:RUNNER_TEMP/triplets"
+          $source = "$env:VCPKG_INSTALLATION_ROOT/triplets/$triplet.cmake"
+          Get-Content $source | Set-Content "$overlay/$triplet.cmake"
+          Add-Content "$overlay/$triplet.cmake" 'set(VCPKG_BUILD_TYPE release)'
+          vcpkg install "curl[core,openssl]:$triplet" "libxml2[core]:$triplet" `
+            "--overlay-triplets=$overlay" "--x-install-root=$env:RUNNER_TEMP/listener-deps"
+      - uses: actions/cache/save@v4
+        if: runner.os == 'Windows' && steps.libraries.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/listener-deps
+          key: ${{ steps.libraries.outputs.cache-primary-key }}
+      - name: Build with MSVC
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./.github/scripts/build-windows.ps1 $env:CHANNEL $env:VERSION $env:ARCH $env:CPU
+      - name: Extract and test the Linux archive on Ubuntu
+        if: runner.os == 'Linux'
+        run: |
+          tar xzf dist/*.tar.gz -C bin
+          make contract
+      - name: Extract the macOS archive
+        if: runner.os == 'macOS'
+        run: |
+          rm bin/zulip-mention-listener
+          tar xzf dist/*.tar.gz -C bin
+      - name: Extract the Windows archive
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Expand-Archive (Get-Item dist/*.zip) bin
+      - name: Check HTTPS, mention delivery, and pipe closure
+        if: runner.os != 'Linux'
+        run: python tests/check_package.py
+      - uses: actions/upload-artifact@v4
+        if: needs.compiler.outputs.channel == 'release'
+        with:
+          name: zulip-mention-listener-${{ matrix.target }}-ponyc-${{ needs.compiler.outputs.version }}
+          compression-level: 0
+          path: dist/*
+          if-no-files-found: error

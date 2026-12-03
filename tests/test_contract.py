@@ -47,6 +47,8 @@ class ExecutableContract(ScriptedZulip):
 
     def test_shutdown_before_enrollment(self):
         env = {"HOME": str(self.folder), "PATH": os.environ["PATH"], "CLAUDE_CODE_SESSION_ID": "unenrolled"}
+        if os.name == "nt":
+            env["SystemRoot"] = os.environ["SystemRoot"]
         for args in (["--claude"], ["--codex", "unenrolled"]):
             with self.subTest(args=args), subprocess.Popen([EXECUTABLE, *args], env=env,
                                                            stdout=subprocess.PIPE) as process:
@@ -90,7 +92,11 @@ class ExecutableContract(ScriptedZulip):
                     (200, {"result": "success", "queue_id": "q", "last_event_id": -1}),
                     long_poll,
                 ]
-                env = {"HOME": str(home), "PATH": os.environ["PATH"]}
+                env = {"PATH": os.environ["PATH"]}
+                if os.name == "nt":
+                    env.update(USERPROFILE=str(home), SystemRoot=os.environ["SystemRoot"])
+                else:
+                    env["HOME"] = str(home)
                 args = [EXECUTABLE, "--" + harness]
                 if harness == "claude":
                     env["CLAUDE_CODE_SESSION_ID"] = session

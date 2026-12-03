@@ -1,6 +1,6 @@
 # Working on the listener
 
-Use `bin/zulip-mention-listener` as the executable in the plugin configuration and in process-level tests.
+Use `bin/zulip-mention-listener` as the executable in the plugin configuration and in process-level tests. On Windows, use the `.exe` suffix for the executable.
 
 Use `make build` to compile the listener. Run `make test` for PonyTest and the Python process tests. Keep contract tests independent of the implementation language. Run `make contract` to check the existing executable against local fixtures. Run `make acceptance` to check that executable in real Zulip and Claude Code sessions. See the [test prerequisites](README.md#run-the-tests). For the Codex launcher, run the [two-terminal acceptance test](README.md#test-the-codex-launcher).
 
