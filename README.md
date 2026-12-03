@@ -8,11 +8,11 @@ Open a successful [main branch build](https://github.com/seantallen-org/zulip-me
 
 The Linux executable links musl and its native libraries statically. HTTPS still requires trusted CA certificates. Use `SSL_CERT_FILE` to select your system's CA bundle if the listener cannot find it. Both macOS builds target macOS 15 or later. The Windows build requires Windows 11 or Windows Server 2022 or later. The Codex and Antigravity launchers still require Linux.
 
-CI builds the downloadable executables with ponyc 0.78.2 from GitHub Releases. At 08:37 UTC each day, CI builds the same targets with that morning's dated ponyc nightly from GitHub Container Registry. Each job tests the extracted archive.
+CI builds the downloadable executables with the latest stable ponyc release from GitHub. Each archive name includes the compiler version. At 08:37 UTC each day, CI builds the same targets with that morning's dated ponyc nightly from GitHub Container Registry. Each job tests the extracted archive.
 
 ## Build the listener
 
-Use Linux or WSL. The build requires the Pony compiler (`ponyc` 0.78.2), Make, a C compiler, `pkg-config`, and `patchelf`. Install the development packages for libcurl 7.85.0 or later with its OpenSSL backend, OpenSSL 3 or later, and libxml2. On Ubuntu 24.04, install the system packages with these commands.
+Use Linux or WSL. The build requires the Pony compiler (`ponyc`), Make, a C compiler, `pkg-config`, and `patchelf`. Install the development packages for libcurl 7.85.0 or later with its OpenSSL backend, OpenSSL 3 or later, and libxml2. On Ubuntu 24.04, install the system packages with these commands.
 
 ```sh
 sudo apt update
@@ -22,8 +22,8 @@ sudo apt install git curl lsb-release build-essential pkg-config patchelf libcur
 Install [ponyup](https://github.com/ponylang/ponyup#install-ponyup) and add its `bin` directory to your path. Then install the compiler and build the listener.
 
 ```sh
-ponyup update ponyc release 0.78.2
-ponyup select ponyc release 0.78.2
+ponyup update ponyc release
+ponyup select ponyc release
 git clone https://github.com/seantallen-org/zulip-mention-listener.git
 cd zulip-mention-listener
 make build
