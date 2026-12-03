@@ -18,15 +18,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libcurl4-openssl-dev libxml2-dev libssl-dev patchelf jq util-linux
-      - name: Install ponyc 0.78.2
-        working-directory: ${{ runner.temp }}
+      - name: Install the latest ponyc release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
-          curl --fail --show-error --silent --location --retry 3 \
-            https://github.com/ponylang/ponyc/releases/download/0.78.2/ponyc-x86-64-unknown-linux-ubuntu24.04.tar.gz -o ponyc.tar.gz
-          echo '7cf588a03ec498f481a11ebea76fff068efbee1e77f046399fc5b139a521ed73  ponyc.tar.gz' | sha256sum --check
-          mkdir ponyc
-          tar -xzf ponyc.tar.gz --strip-components=1 -C ponyc
-          echo "$RUNNER_TEMP/ponyc/bin" >> "$GITHUB_PATH"
+          version=$(gh api repos/ponylang/ponyc/releases/latest --jq .tag_name)
+          sh .github/scripts/install-ponyc.sh release "$version"
+          echo "$HOME/.local/share/ponyup/bin" >> "$GITHUB_PATH"
       - run: shellcheck bin/zulip-agy bin/zulip-codex bin/zulip-codex-worker tests/acceptance.sh tests/realm/realm.sh
       - run: make test PONYC="ponyc --cpu=x86-64"
       - name: Check that the listener uses the system library paths

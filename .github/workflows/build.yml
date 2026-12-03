@@ -25,14 +25,16 @@ jobs:
     steps:
       - id: compiler
         env:
+          GH_TOKEN: ${{ github.token }}
           NIGHTLY: ${{ github.event_name == 'schedule' || inputs.compiler == 'nightly' }}
         run: |
           if [[ "$NIGHTLY" == true ]]; then
             echo channel=nightly >> "$GITHUB_OUTPUT"
             date -u +version=%Y%m%d >> "$GITHUB_OUTPUT"
           else
+            version=$(gh api repos/ponylang/ponyc/releases/latest --jq .tag_name)
             echo channel=release >> "$GITHUB_OUTPUT"
-            echo version=0.78.2 >> "$GITHUB_OUTPUT"
+            echo "version=$version" >> "$GITHUB_OUTPUT"
           fi
 
   build:
