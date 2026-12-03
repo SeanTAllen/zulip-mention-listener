@@ -2,6 +2,14 @@
 
 The listener delivers a link when someone mentions your session's bot in Zulip. Use the Claude Code plugin, the Codex launcher, or an interactive Antigravity CLI session. An idle session can act on the link immediately. A busy Claude Code or Codex session finishes its current turn first. Antigravity can deliver a waiting link at the next model step, which can occur before the current turn ends.
 
+## Download a listener build
+
+Open a successful [main branch build](https://github.com/seantallen-org/zulip-mention-listener/actions/workflows/build.yml?query=branch%3Amain+event%3Apush+is%3Asuccess). Download the artifact for your operating system and processor (x64 or arm64). Extract the archive inside the artifact into the checkout's `bin` directory. On Windows, keep the DLLs beside `zulip-mention-listener.exe`. Run the executable with `--help` to check the installation.
+
+The Linux executable links musl and its native libraries statically. HTTPS still requires trusted CA certificates. Use `SSL_CERT_FILE` to select your system's CA bundle if the listener cannot find it. Both macOS builds target macOS 15 or later. The Windows build requires Windows 11 or Windows Server 2022 or later. The Codex and Antigravity launchers still require Linux.
+
+CI builds the downloadable executables with ponyc 0.78.2 from GitHub Releases. At 08:37 UTC each day, CI builds the same targets with that morning's dated ponyc nightly from GitHub Container Registry. Each job tests the extracted archive.
+
 ## Build the listener
 
 Use Linux or WSL. The build requires the Pony compiler (`ponyc` 0.78.2), Make, a C compiler, `pkg-config`, and `patchelf`. Install the development packages for libcurl 7.85.0 or later with its OpenSSL backend, OpenSSL 3 or later, and libxml2. On Ubuntu 24.04, install the system packages with these commands.
@@ -51,7 +59,7 @@ The plugin waits for enrollment, then registers for new messages. To listen agai
 
 ### Codex
 
-Build the listener and configure the separate `zulip-enroll` helper for your Zulip service. The launcher requires Linux, Bash, `jq`, and the `setsid` and `setpriv` commands from util-linux. Put the `websocat` executable for your processor on your path. [Download websocat 1.14.1](https://github.com/vi/websocat/releases/tag/v1.14.1)
+[Download](#download-a-listener-build) or [build](#build-the-listener) the listener. Configure the separate `zulip-enroll` helper for your Zulip service. The launcher requires Linux, Bash, `jq`, and the `setsid` and `setpriv` commands from util-linux. Put the `websocat` executable for your processor on your path. [Download websocat 1.14.1](https://github.com/vi/websocat/releases/tag/v1.14.1)
 
 Download `codex-package-<architecture>-unknown-linux-musl.tar.gz` for your processor. Extract the archive and put its `bin` directory on your path. [Codex 0.171.0 release](https://github.com/openai/codex/releases/tag/rust-v0.171.0)
 
@@ -77,7 +85,7 @@ Closing the terminal stops the listener. If the launcher has already submitted a
 
 ### Antigravity CLI
 
-Use Antigravity CLI (`agy`) 1.5.21 on Linux. Build the listener with `make build` and configure `zulip-enroll` for your Zulip service. Install Bash, GNU coreutils, and the `flock` and `setpriv` commands from util-linux. [Antigravity CLI installer](https://antigravity.google/cli)
+Use Antigravity CLI (`agy`) 1.5.21 on Linux. [Download](#download-a-listener-build) or [build](#build-the-listener) the listener. Configure `zulip-enroll` for your Zulip service. Install Bash, GNU coreutils, and the `flock` and `setpriv` commands from util-linux. [Antigravity CLI installer](https://antigravity.google/cli)
 
 1. Start `agy` in the checkout where you want to work. Keep your usual approval settings.
 

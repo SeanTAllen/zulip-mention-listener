@@ -1,7 +1,9 @@
 import configparser
 import http.server
 import json
+import os
 from pathlib import Path
+import shutil
 import ssl
 import subprocess
 import tempfile
@@ -11,6 +13,10 @@ import urllib.parse
 
 
 EXECUTABLE = Path(__file__).resolve().parents[1] / "bin" / "zulip-mention-listener"
+if os.name == "nt":
+    EXECUTABLE = EXECUTABLE.with_suffix(".exe")
+
+OPENSSL = shutil.which("openssl") or "openssl"
 PERSONAL = '<span data-user-id="21" class="user-mention">@Bot</span>'
 GROUP = '<span class="user-group-mention" data-user-group-id="21">@Bots</span>'
 TEST_KEY = "fake-secret-for-test"
@@ -100,7 +106,7 @@ class ScriptedZulip(unittest.TestCase):
         cls.folder = Path(tmp.name)
         cls.cert = cls.folder / "cert.pem"
         key = cls.folder / "key.pem"
-        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+        subprocess.run([OPENSSL, "req", "-x509", "-newkey", "rsa:2048", "-nodes",
                         "-days", "1", "-subj", "/CN=localhost",
                         "-addext", "subjectAltName=DNS:localhost", "-keyout", key,
                         "-out", cls.cert], check=True, capture_output=True, timeout=15)

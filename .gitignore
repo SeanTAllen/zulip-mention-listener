@@ -1,3 +1,6 @@
 __pycache__/
 /build/
 /bin/zulip-mention-listener
+/dist/
+/bin/*.dll
+/bin/zulip-mention-listener.exe

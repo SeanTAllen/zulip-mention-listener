@@ -2,7 +2,8 @@
 
 PONYC ?= ponyc
 OPENSSL_MAJOR = $(firstword $(subst ., ,$(shell pkg-config --modversion openssl)))
-PONY_FLAGS = -Dopenssl_$(OPENSSL_MAJOR).0.x -p "$(abspath build)"
+PONY_FLAGS = $(PONYCFLAGS) -Dopenssl_$(OPENSSL_MAJOR).0.x -p "$(abspath build)"
+NATIVE_CFLAGS ?= $(shell pkg-config --cflags libcurl libxml-2.0 openssl)
 NATIVE := $(patsubst native/%.c,build/%.o,$(wildcard native/*.c))
 CORE := $(wildcard listener/*.pony)
 
@@ -12,7 +13,9 @@ build: bin/zulip-mention-listener
 
 bin/zulip-mention-listener: $(CORE) cmd/main.pony build/libzml.a Makefile
 	$(PONYC) $(PONY_FLAGS) -o build -b zulip-mention-listener cmd
+ifeq ($(shell uname -s),Linux)
 	patchelf --remove-rpath build/zulip-mention-listener
+endif
 	mkdir -p bin
 	mv build/zulip-mention-listener $@
 
@@ -21,11 +24,13 @@ build/libzml.a: $(NATIVE)
 
 build/%.o: native/%.c Makefile
 	mkdir -p build
-	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -O2 -Wall -Wextra -Werror $(shell pkg-config --cflags libcurl libxml-2.0 openssl) -c $< -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -O2 -Wall -Wextra -Werror $(NATIVE_CFLAGS) -c $< -o $@
 
 build/listener-tests: $(CORE) build/libzml.a Makefile
 	$(PONYC) $(PONY_FLAGS) -o build -b listener-tests listener
+ifeq ($(shell uname -s),Linux)
 	patchelf --remove-rpath $@
+endif
 
 test: build build/listener-tests
 	build/listener-tests
@@ -39,4 +44,16 @@ acceptance:
 
 clean:
 	$(RM) $(NATIVE) build/libzml.a build/listener-tests build/zulip-mention-listener bin/zulip-mention-listener
+	$(RM) -r build/musl
 	$(RM) build/listener-tests.*.bc build/zulip-mention-listener.*.bc
+
+.PHONY: musl
+musl: build/musl/zulip-mention-listener
+
+build/musl/libzml.a: $(NATIVE)
+	mkdir -p build/musl
+	$(CC) -r -nostdlib -static -flinker-output=nolto-rel -o build/musl/native.o $^ $(shell pkg-config --static --libs libcurl libxml-2.0 openssl)
+	$(AR) rcs $@ build/musl/native.o
+
+build/musl/zulip-mention-listener: $(CORE) cmd/main.pony build/musl/libzml.a Makefile
+	$(PONYC) $(PONY_FLAGS) --static -L "$(abspath build/musl)" -o build/musl -b zulip-mention-listener cmd

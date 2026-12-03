@@ -72,6 +72,10 @@ int zml_request(const char *url, const char *auth, const char *ca,
   } else {
     const char *file = getenv("SSL_CERT_FILE");
     const char *dir = getenv("SSL_CERT_DIR");
+#ifdef _WIN32
+    if ((!file || !*file) && (!dir || !*dir))
+      SET(CURLOPT_SSL_OPTIONS, (long)CURLSSLOPT_NATIVE_CA);
+#endif
     if (file && *file) SET(CURLOPT_CAINFO, file);
     if (dir && *dir) SET(CURLOPT_CAPATH, dir);
   }
