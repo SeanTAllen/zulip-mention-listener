@@ -12,8 +12,10 @@ import time
 import unittest
 import uuid
 
+from scripted_zulip import EXECUTABLE
 
-BIN = Path(__file__).resolve().parents[1] / "bin"
+
+BIN = EXECUTABLE.parent
 THREAD = "961c0d9e-eec8-4658-93fc-b776f0b17e2a"
 OTHER = "8b6bab82-ffa5-4006-88f4-ebf3c8671daa"
 

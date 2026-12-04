@@ -20,6 +20,3 @@ if grep -w INTERP build/musl/segments || grep -w NEEDED build/musl/dynamic; then
   echo "The Linux executable requires a dynamic loader or shared library." >&2
   exit 1
 fi
-mkdir -p dist
-cp LICENSE build/musl/LICENSE
-tar -czf "dist/zulip-mention-listener-linux-$4-musl-ponyc-$2.tar.gz" -C build/musl zulip-mention-listener LICENSE

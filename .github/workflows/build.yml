@@ -118,30 +118,14 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./.ci-scripts/build-windows.ps1 $env:CHANNEL $env:VERSION $env:ARCH $env:CPU
-      - name: Extract and test the Linux archive on Ubuntu
-        if: runner.os == 'Linux'
-        run: |
-          tar xzf dist/*.tar.gz -C bin
-          if [[ "$CHANNEL" == nightly && "$ARCH" == x64 ]]; then
-            python3 -m unittest discover -s tests -v
-          else
-            make contract
-          fi
-      - name: Extract the macOS archive
-        if: runner.os == 'macOS'
-        run: |
-          rm bin/zulip-mention-listener
-          tar xzf dist/*.tar.gz -C bin
-      - name: Extract the Windows archive
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: Expand-Archive (Get-Item dist/*.zip) bin
-      - name: Verify the packaged license
+      - name: Package the installation
         shell: bash
-        run: cmp LICENSE bin/LICENSE
-      - name: Check HTTPS, mention delivery, and pipe closure
-        if: runner.os != 'Linux'
-        run: python tests/check_package.py
+        env:
+          TARGET: ${{ matrix.target }}
+        run: python .ci-scripts/package-listener.py "$TARGET" "$VERSION"
+      - name: Test the extracted installation
+        shell: bash
+        run: python tests/check_installation.py dist/*
       - uses: actions/upload-artifact@v4
         if: needs.compiler.outputs.channel == 'release'
         with:

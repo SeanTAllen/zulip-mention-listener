@@ -12,7 +12,8 @@ import unittest
 import urllib.parse
 
 
-EXECUTABLE = Path(__file__).resolve().parents[1] / "bin" / "zulip-mention-listener"
+INSTALLATION = Path(os.environ.get("ZML_TEST_INSTALLATION", Path(__file__).resolve().parents[1]))
+EXECUTABLE = INSTALLATION / "bin" / "zulip-mention-listener"
 if os.name == "nt":
     EXECUTABLE = EXECUTABLE.with_suffix(".exe")
 

@@ -11,7 +11,7 @@ ponyup update ponyc $Channel $Version
 ponyc --version
 
 $deps = Join-Path $env:RUNNER_TEMP "listener-deps/$Architecture-windows"
-New-Item -Type Directory -Force build, dist, build/package | Out-Null
+New-Item -Type Directory -Force build, build/package | Out-Null
 $sources = (Get-ChildItem native/*.c).FullName
 cl /nologo /std:c11 /O2 /MD /D_CRT_SECURE_NO_WARNINGS "/I$deps/include" "/I$deps/include/libxml2" /c $sources /Fobuild\
 lib /nologo /out:build/zml.lib (Get-ChildItem build/*.obj).FullName
@@ -35,4 +35,3 @@ if (!(dumpbin /headers build/package/zulip-mention-listener.exe | Select-String 
 }
 $crt = Join-Path $env:VCToolsRedistDir "$Architecture/Microsoft.VC*.CRT"
 Copy-Item "$crt/vcruntime*.dll" build/package/
-Compress-Archive LICENSE, build/package/*.exe, build/package/*.dll "dist/zulip-mention-listener-windows-$Architecture-ponyc-$Version.zip"

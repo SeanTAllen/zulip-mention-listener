@@ -4,9 +4,18 @@ The listener delivers a link when someone mentions your session's bot in Zulip. 
 
 ## Download a listener build
 
-Download the archive for your operating system and processor (x64 or arm64) from [GitHub Releases](https://github.com/seantallen-org/zulip-mention-listener/releases). Check out the matching version tag and extract the archive into the checkout's `bin` directory.
+For releases after 0.1.0, download the platform asset for your operating system and processor (x64 or arm64) from [GitHub Releases](https://github.com/seantallen-org/zulip-mention-listener/releases). Extract the whole archive into a directory of your choice. It creates a `zulip-mention-listener` directory with the Claude plugin and a `bin` directory. The Linux archive also includes the Codex and Antigravity launchers. On Windows, keep the DLLs beside `bin/zulip-mention-listener.exe`.
 
-For an unreleased build, open a successful [main branch build](https://github.com/seantallen-org/zulip-mention-listener/actions/workflows/build.yml?query=branch%3Amain+event%3Apush+is%3Asuccess). Download the artifact for your operating system and processor (x64 or arm64). Extract the archive inside the artifact into the checkout's `bin` directory. On Windows, keep the DLLs beside `zulip-mention-listener.exe`. Run the executable with `--help` to check the installation.
+For example, on x64 Linux or WSL, run these commands in the directory where you downloaded the archive. Replace `X.Y.Z` with the release version.
+
+```sh
+tar -xzf zulip-mention-listener-X.Y.Z-linux-x64-musl.tar.gz
+./zulip-mention-listener/bin/zulip-mention-listener --help
+```
+
+Use the absolute path to the extracted `zulip-mention-listener` directory in the [session instructions](#start-listening). When upgrading from 0.1.0, extract the new archive into a fresh directory and point your session there. If you are installing 0.1.0 itself, follow the [0.1.0 instructions](https://github.com/seantallen-org/zulip-mention-listener/blob/0.1.0/README.md#download-a-listener-build).
+
+For an unreleased build, download the artifact for your platform from a successful [main branch build](https://github.com/seantallen-org/zulip-mention-listener/actions/workflows/build.yml?query=branch%3Amain+event%3Apush+is%3Asuccess). Extract the platform archive inside that artifact as described above.
 
 The Linux executable links musl and its native libraries statically. HTTPS still requires trusted CA certificates. Use `SSL_CERT_FILE` to select your system's CA bundle if the listener cannot find it. Both macOS builds target macOS 15 or later. The Windows build requires Windows 11 or Windows Server 2022 or later. The Codex and Antigravity launchers still require Linux.
 
@@ -31,7 +40,7 @@ cd zulip-mention-listener
 make build
 ```
 
-The plugin runs the compiled executable at `bin/zulip-mention-listener`. Only the test fixtures and test drivers use Python.
+The plugin runs the compiled executable at `bin/zulip-mention-listener`.
 
 ## Start listening
 
@@ -95,7 +104,7 @@ Use Antigravity CLI (`agy`) 1.5.21 on Linux. [Download](#download-a-listener-bui
 
 1. Start `agy` in the checkout where you want to work. Keep your usual approval settings.
 
-2. Enter this prompt in the conversation. Replace the example path with the absolute path to your listener checkout. Choose a display name for your bot.
+2. Enter this prompt in the conversation. Replace the example path with the absolute path to your listener installation. Choose a display name for your bot.
 
    ```text
    Use run_command with IsDaemon set to true and WaitMsBeforeAsync set to 500.
@@ -110,7 +119,7 @@ Before exiting, ask `agy` to run `printenv ANTIGRAVITY_CONVERSATION_ID` and save
 
 ### Listen from a shell
 
-You can use a private Zulip bot profile directly. Use this option if you have a bot profile already or if you enrolled with `zulip-enroll --session`. That helper option creates a profile separate from the one for the Claude session. Run the executable from the plugin checkout and give it the path to the profile.
+You can use a private Zulip bot profile directly. Use this option if you have a bot profile already or if you enrolled with `zulip-enroll --session`. That helper option creates a profile separate from the one for the Claude session. Run the executable from the plugin directory and give it the path to the profile.
 
 ```sh
 bin/zulip-mention-listener --profile /private/path/to/zuliprc

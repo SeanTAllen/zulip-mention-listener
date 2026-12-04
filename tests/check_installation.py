@@ -1,0 +1,39 @@
+import json
+import os
+from pathlib import Path
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+def check(archive):
+    tests = Path(__file__).resolve().parent
+    with tempfile.TemporaryDirectory(prefix="listener installation ") as destination:
+        shutil.unpack_archive(archive, destination)
+        root = Path(destination) / "zulip-mention-listener"
+        manifest = json.loads((root / ".claude-plugin/plugin.json").read_text())
+        assert manifest == json.loads((tests.parent / ".claude-plugin/plugin.json").read_text())
+        assert (root / "LICENSE").read_bytes() == (tests.parent / "LICENSE").read_bytes()
+
+        env = dict(os.environ, ZML_TEST_INSTALLATION=str(root), CLAUDE_PLUGIN_ROOT=root.as_posix())
+        env.pop("CLAUDE_CODE_SESSION_ID", None)
+        env.pop("CODEX_THREAD_ID", None)
+        monitor, = json.loads((root / "monitors/monitors.json").read_text())
+        if os.name == "nt":
+            assert "${CLAUDE_PLUGIN_ROOT}/bin/zulip-mention-listener.exe" in shlex.split(monitor["command"])
+        result = subprocess.run(["bash", "-c", monitor["command"]], cwd=destination, env=env,
+                                capture_output=True, text=True, timeout=15)
+        assert result.returncode == 1 and "session ID" in result.stdout, (result.stdout, result.stderr)
+
+        if sys.platform.startswith("linux"):
+            command = [sys.executable, "-m", "unittest", "discover", "-s", str(tests), "-v"]
+        else:
+            command = [sys.executable, str(tests / "check_package.py")]
+        subprocess.run(command, cwd=destination, env=env, check=True)
+
+
+if __name__ == "__main__":
+    archive, = sys.argv[1:]
+    check(archive)
