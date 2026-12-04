@@ -1,0 +1,28 @@
+name: Repository checks
+
+on: pull_request
+
+concurrency:
+  group: lint-actions-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Check workflows and changelog
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6.0.2
+      - name: Check workflow files
+        uses: docker://ghcr.io/ponylang/shared-docker-ci-actionlint:20260529
+        with:
+          args: -color
+      - name: Verify CHANGELOG.md
+        uses: docker://ghcr.io/ponylang/changelog-tool:0.5.3
+        with:
+          args: changelog-tool verify
+      - name: Rehearse release preparation and publication
+        run: bash .github/scripts/test-release.sh

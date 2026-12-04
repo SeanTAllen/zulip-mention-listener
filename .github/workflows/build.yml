@@ -5,6 +5,11 @@ on:
   pull_request:
   schedule:
     - cron: '37 8 * * *'
+  workflow_call:
+    inputs:
+      source:
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       compiler:
@@ -30,7 +35,7 @@ jobs:
         run: |
           if [[ "$NIGHTLY" == true ]]; then
             echo channel=nightly >> "$GITHUB_OUTPUT"
-            date -u +version=%Y%m%d >> "$GITHUB_OUTPUT"
+            echo version=latest >> "$GITHUB_OUTPUT"
           else
             version=$(gh api repos/ponylang/ponyc/releases/latest --jq .tag_name)
             echo channel=release >> "$GITHUB_OUTPUT"
@@ -59,6 +64,8 @@ jobs:
       CPU: ${{ matrix.cpu }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.source || github.sha }}
       - name: Build with musl
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -115,7 +122,11 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           tar xzf dist/*.tar.gz -C bin
-          make contract
+          if [[ "$CHANNEL" == nightly && "$ARCH" == x64 ]]; then
+            python3 -m unittest discover -s tests -v
+          else
+            make contract
+          fi
       - name: Extract the macOS archive
         if: runner.os == 'macOS'
         run: |

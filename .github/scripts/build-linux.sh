@@ -1,10 +1,11 @@
 #!/bin/sh
 set -eu
-apk add --no-cache build-base curl pkgconf curl-dev curl-static libxml2-static openssl-dev openssl-libs-static \
+apk add --no-cache build-base patchelf curl pkgconf curl-dev curl-static libxml2-static openssl-dev openssl-libs-static \
   brotli-static libidn2-static libpsl-static libunistring-static nghttp2-static xz-static zlib-static zstd-static
 sh .github/scripts/install-ponyc.sh "$1" "$2"
 export PATH="$HOME/.local/share/ponyup/bin:$PATH"
-make musl PONYCFLAGS="--cpu=$3"
+make musl build/listener-tests PONYCFLAGS="--cpu=$3"
+build/listener-tests
 exe=build/musl/zulip-mention-listener
 case "$4" in
   x64) machine='Advanced Micro Devices X86-64' ;;

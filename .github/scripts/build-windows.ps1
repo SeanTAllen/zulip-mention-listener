@@ -23,7 +23,11 @@ foreach ($library in 'curl','ssl','crypto','xml2') {
   Copy-Item $import "build/$library.lib"
 }
 $major = (Select-String '^#\s*define\s+OPENSSL_VERSION_MAJOR\s+(\d+)' "$deps/include/openssl/opensslv.h").Matches.Groups[1].Value
-ponyc "-Dopenssl_$major.0.x" "--cpu=$Cpu" -L "$PWD/build" -o build/package -b zulip-mention-listener cmd
+$flags = @("-Dopenssl_$major.0.x", "--cpu=$Cpu", "-L", "$PWD/build")
+ponyc @flags -o build -b listener-tests listener
+$env:PATH = "$deps/bin;$env:PATH"
+& ./build/listener-tests.exe
+ponyc @flags -o build/package -b zulip-mention-listener cmd
 Copy-Item "$deps/bin/*.dll" build/package/
 $machine = if ($Architecture -eq 'arm64') { 'AA64' } else { '8664' }
 if (!(dumpbin /headers build/package/zulip-mention-listener.exe | Select-String "^\s*$machine machine")) {

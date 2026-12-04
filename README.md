@@ -4,11 +4,13 @@ The listener delivers a link when someone mentions your session's bot in Zulip. 
 
 ## Download a listener build
 
-Open a successful [main branch build](https://github.com/seantallen-org/zulip-mention-listener/actions/workflows/build.yml?query=branch%3Amain+event%3Apush+is%3Asuccess). Download the artifact for your operating system and processor (x64 or arm64). Extract the archive inside the artifact into the checkout's `bin` directory. On Windows, keep the DLLs beside `zulip-mention-listener.exe`. Run the executable with `--help` to check the installation.
+Download the archive for your operating system and processor (x64 or arm64) from [GitHub Releases](https://github.com/seantallen-org/zulip-mention-listener/releases). Check out the matching version tag and extract the archive into the checkout's `bin` directory.
+
+For an unreleased build, open a successful [main branch build](https://github.com/seantallen-org/zulip-mention-listener/actions/workflows/build.yml?query=branch%3Amain+event%3Apush+is%3Asuccess). Download the artifact for your operating system and processor (x64 or arm64). Extract the archive inside the artifact into the checkout's `bin` directory. On Windows, keep the DLLs beside `zulip-mention-listener.exe`. Run the executable with `--help` to check the installation.
 
 The Linux executable links musl and its native libraries statically. HTTPS still requires trusted CA certificates. Use `SSL_CERT_FILE` to select your system's CA bundle if the listener cannot find it. Both macOS builds target macOS 15 or later. The Windows build requires Windows 11 or Windows Server 2022 or later. The Codex and Antigravity launchers still require Linux.
 
-CI builds the downloadable executables with the latest stable ponyc release from GitHub. Each archive name includes the compiler version. At 08:37 UTC each day, CI builds the same targets with that morning's dated ponyc nightly from GitHub Container Registry. Each job tests the extracted archive.
+CI builds the downloadable executables with the latest stable ponyc release from GitHub. CI artifact names include the compiler version. Release asset names include the listener version. At 08:37 UTC each day, CI tests the same targets with the latest ponyc nightly available for each platform. Each job runs PonyTest and checks the extracted archive. See the [release process](RELEASE_PROCESS.md) to cut a release.
 
 ## Build the listener
 

@@ -1,0 +1,29 @@
+name: Release Notes
+
+on:
+  push:
+    branches:
+      - main
+    tags-ignore:
+      - '**'
+    paths-ignore:
+      - .release-notes/next-release.md
+      - .release-notes/[0-9]+.[0-9]+.[0-9]+.md
+
+permissions:
+  packages: read
+  pull-requests: read
+  contents: write
+
+jobs:
+  release-notes:
+    runs-on: ubuntu-latest
+    name: Update release notes
+    steps:
+      - name: Update
+        uses: docker://ghcr.io/ponylang/release-notes-bot-action:0.3.15
+        with:
+          GIT_USER_NAME: "github-actions[bot]"
+          GIT_USER_EMAIL: "41898282+github-actions[bot]@users.noreply.github.com"
+        env:
+          API_CREDENTIALS: ${{ secrets.GITHUB_TOKEN }}
