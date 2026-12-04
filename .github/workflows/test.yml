@@ -26,7 +26,18 @@ jobs:
           sh .ci-scripts/install-ponyc.sh release "$version"
           echo "$HOME/.local/share/ponyup/bin" >> "$GITHUB_PATH"
       - run: shellcheck bin/zulip-agy bin/zulip-codex bin/zulip-codex-worker tests/acceptance.sh tests/realm/realm.sh
-      - run: make test PONYC="ponyc --cpu=x86-64"
+      - name: Install the enrollment helper
+        working-directory: ${{ runner.temp }}
+        run: |
+          revision=db1a5a786ba79abd0397a95eead535a235605873
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/SeanTAllen/claude/$revision/skills/zulip/zulip-enroll.py" -o zulip-enroll.py
+          echo '2134a721de3ac474f6eb8acc0fc50b5a120bb60be86c30ace7ef57179a7aac41  zulip-enroll.py' | sha256sum --check
+          install -D -m 755 zulip-enroll.py enrollment-bin/zulip-enroll
+          echo "$RUNNER_TEMP/enrollment-bin" >> "$GITHUB_PATH"
+      - name: Run unit and process tests with the enrollment helper
+        run: |
+          test "$(command -v zulip-enroll)" = "$RUNNER_TEMP/enrollment-bin/zulip-enroll"
+          make test PONYC="ponyc --cpu=x86-64"
       - name: Check that the listener uses the system library paths
         run: |
           paths=$(patchelf --print-rpath bin/zulip-mention-listener)

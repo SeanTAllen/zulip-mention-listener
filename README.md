@@ -132,7 +132,7 @@ Follow the build steps above. Install Python 3.10 or later and the `openssl` com
 
 | Command | What it checks |
 | --- | --- |
-| `make test` | Builds the listener and runs PonyTest and the Python process tests. The enrollment helper test uses a local SSH stub. It skips if `zulip-enroll` is missing. |
+| `make test` | Builds the listener and runs PonyTest and the Python process tests. The enrollment helper test uses a local SSH stub. Local runs skip this test if `zulip-enroll` is missing. The stable Ubuntu CI job installs a pinned helper and requires it for this test. |
 | `make contract` | Runs the executable as a separate process against local fixtures. Use this fast suite to check its command-line behavior. |
 | `make acceptance` | Starts a disposable Zulip 13.3 realm. Checks message filtering with real bots, then tests idle delivery, busy delivery, session isolation, exit, forced kill, and resume in two real Claude Code sessions. Removes the test realm on exit. |
 
