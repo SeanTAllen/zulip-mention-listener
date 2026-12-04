@@ -2,10 +2,7 @@
 
 All notable changes to this project will be documented in this file. This project adheres to [Semantic Versioning](http://semver.org/) and [Keep a CHANGELOG](http://keepachangelog.com/).
 
-## [unreleased] - unreleased
-
-### Fixed
-
+## [0.1.0] - 2026-12-04
 
 ### Added
 
@@ -14,7 +11,4 @@ All notable changes to this project will be documented in this file. This projec
 - Deliver mentions to Antigravity CLI ([PR #7](https://github.com/seantallen-org/zulip-mention-listener/pull/7))
 - Deliver replies in topics where the session bot has posted ([PR #10](https://github.com/seantallen-org/zulip-mention-listener/pull/10))
 - Deliver Zulip mentions to Claude Code ([PR #1](https://github.com/seantallen-org/zulip-mention-listener/pull/1))
-
-### Changed
-
 
