@@ -8,7 +8,7 @@ import sys
 import tempfile
 
 
-def check(archive):
+def check(shell, archive):
     tests = Path(__file__).resolve().parent
     with tempfile.TemporaryDirectory(prefix="listener installation ") as destination:
         shutil.unpack_archive(archive, destination)
@@ -23,7 +23,7 @@ def check(archive):
         monitor, = json.loads((root / "monitors/monitors.json").read_text())
         if os.name == "nt":
             assert "${CLAUDE_PLUGIN_ROOT}/bin/zulip-mention-listener.exe" in shlex.split(monitor["command"])
-        result = subprocess.run(["bash", "-c", monitor["command"]], cwd=destination, env=env,
+        result = subprocess.run([shell, "-c", monitor["command"]], cwd=destination, env=env,
                                 capture_output=True, text=True, timeout=15)
         assert result.returncode == 1 and "session ID" in result.stdout, (result.stdout, result.stderr)
 
@@ -35,5 +35,5 @@ def check(archive):
 
 
 if __name__ == "__main__":
-    archive, = sys.argv[1:]
-    check(archive)
+    shell, archive = sys.argv[1:]
+    check(shell, archive)

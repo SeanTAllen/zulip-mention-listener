@@ -125,7 +125,12 @@ jobs:
         run: python .ci-scripts/package-listener.py "$TARGET" "$VERSION"
       - name: Test the extracted installation
         shell: bash
-        run: python tests/check_installation.py dist/*
+        run: |
+          shell="$BASH"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            shell=$(cygpath -aw "${BASH%.exe}.exe")
+          fi
+          python tests/check_installation.py "$shell" dist/*
       - uses: actions/upload-artifact@v4
         if: needs.compiler.outputs.channel == 'release'
         with:
