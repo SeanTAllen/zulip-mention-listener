@@ -105,6 +105,17 @@ class AntigravityAdapter(ScriptedZulip):
     def notice(self, message_id, conversation=CONVERSATION):
         return ["send-message", conversation, f"Zulip mention: {self.site}/#narrow/id/{message_id}"]
 
+    def test_forward_topic_reply(self):
+        self.server.feature_level = 371
+        event = dict(message_event(message_id=759), flags=[])
+        self.server.actions = [(200, {"is_bot": True, "user_id": 21}),
+                               (200, {"queue_id": "q", "events": []}),
+                               (200, {"events": [event]}), (200, {"messages": [{"id": 700, "sender_id": 21}]}), (418, {})]
+        code, _, err = self.finish(self.launch(BOT))
+        self.assertIn("418", err)
+        self.assertEqual(self.calls("agentapi"), [
+            ["send-message", CONVERSATION, f"Zulip topic reply: {self.site}/#narrow/id/759"]])
+
     def test_cli_validates_arguments_and_context_before_enrollment(self):
         code, out, _ = self.finish(self.launch("--help", ANTIGRAVITY_CONVERSATION_ID=""))
         self.assertEqual(code, 0)

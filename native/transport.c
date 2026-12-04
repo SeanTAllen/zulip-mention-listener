@@ -8,7 +8,7 @@ typedef size_t (*write_body)(char *, size_t, size_t, void *);
 
 struct response {
   CURL *curl;
-  int poll;
+  int read_bad_request;
 };
 
 static size_t read_header(char *data, size_t size, size_t count, void *userdata)
@@ -19,7 +19,7 @@ static size_t read_header(char *data, size_t size, size_t count, void *userdata)
       (length == 1 && data[0] == '\n')) {
     long status = 0;
     curl_easy_getinfo(response->curl, CURLINFO_RESPONSE_CODE, &status);
-    if (status >= 300 && status != 429 && !(response->poll && status == 400))
+    if (status >= 300 && status != 429 && !(response->read_bad_request && status == 400))
       return 0;
   }
   return length;
@@ -36,7 +36,7 @@ static CURLcode configure_tls(CURL *curl, void *context, void *unused)
 }
 
 int zml_request(const char *url, const char *auth, const char *ca,
-                const char *form, int poll, write_body append, void *body)
+                const char *form, int read_bad_request, write_body append, void *body)
 {
   CURL *curl = curl_easy_init();
   if (!curl) return -4;
@@ -59,7 +59,7 @@ int zml_request(const char *url, const char *auth, const char *ca,
   SET(CURLOPT_LOW_SPEED_LIMIT, 1L);
   SET(CURLOPT_LOW_SPEED_TIME, 90L);
   SET(CURLOPT_USERAGENT, "zulip-mention-listener/0.1");
-  struct response response = { curl, poll };
+  struct response response = { curl, read_bad_request };
   SET(CURLOPT_SUPPRESS_CONNECT_HEADERS, 1L);
   SET(CURLOPT_HEADERFUNCTION, read_header);
   SET(CURLOPT_HEADERDATA, &response);
@@ -88,7 +88,7 @@ int zml_request(const char *url, const char *auth, const char *ca,
   if (status == CURLE_PEER_FAILED_VERIFICATION) result = -2;
   else if (status == CURLE_SSL_CACERT_BADFILE) result = -3;
   else if (status == CURLE_OK) result = (int)http;
-  else if ((http >= 300) && !(poll && http == 400) && (http != 429)) result = (int)http;
+  else if ((http >= 300) && !(read_bad_request && http == 400) && (http != 429)) result = (int)http;
   else result = -1;
 done:
   curl_slist_free_all(headers);

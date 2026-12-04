@@ -5,7 +5,7 @@ use "lib:crypto"
 use "lib:xml2"
 
 use @zml_request[I32](url: Pointer[U8] tag, auth: Pointer[U8] tag,
-  ca: Pointer[U8] tag, form: Pointer[U8] tag, poll: I32, append: Pointer[None],
+  ca: Pointer[U8] tag, form: Pointer[U8] tag, read_bad_request: I32, append: Pointer[None],
   body: String ref)
 use @zml_line[None](diagnostic: I32, text: Pointer[U8] tag)
 use @zml_watch_stdout[I32]()
@@ -14,14 +14,14 @@ primitive _Interrupted
 type _RequestStatus is (I32 | _Interrupted | _Failure)
 
 primitive _Transport
-  fun apply(profile: _Profile, target: String, form: (String | None), poll: Bool):
+  fun apply(profile: _Profile, target: String, form: (String | None), read_bad_request: Bool):
     (_RequestStatus, String) =>
     let url: String = profile.site + "/api/v1/" + target
     var status: I32 = 0
     let response: String = recover val
       let body = String
       status = @zml_request(url.cstring(), profile.authorization.cstring(), _pointer(profile.ca),
-        _pointer(form), if poll then 1 else 0 end, addressof _Transport._write, body)
+        _pointer(form), if read_bad_request then 1 else 0 end, addressof _Transport._write, body)
       body
     end
     let result: _RequestStatus = match status

@@ -25,7 +25,7 @@ TEST_KEY = "fake-secret-for-test"
 def message_event(event_id=20, message_id=631, content=PERSONAL):
     return {
         "id": event_id, "type": "message", "flags": ["mentioned"],
-        "message": {"id": message_id, "content_type": "text/html", "content": content},
+        "message": {"id": message_id, "sender_id": 42, "type": "stream", "content_type": "text/html", "content": content},
     }
 
 
@@ -53,7 +53,10 @@ class _Endpoint(http.server.BaseHTTPRequestHandler):
         form = path.query or self.rfile.read(int(self.headers.get("Content-Length", 0))).decode()
         params = dict(urllib.parse.parse_qsl(form))
         self.server.seen.append((self.command, path.path, params, self.headers["Authorization"]))
-        action = self.server.actions.pop(0) if self.server.actions else (418, {})
+        if self.command == "GET" and path.path == "/api/v1/server_settings":
+            action = 200, {"zulip_feature_level": self.server.feature_level}
+        else:
+            action = self.server.actions.pop(0) if self.server.actions else (418, {})
         if callable(action):
             action = action()
         if action is None:
@@ -90,6 +93,7 @@ def start_server(add_cleanup, tls=None):
     scheme = "https" if tls else "http"
     server.site = f"{scheme}://localhost:{server.server_port}"
     server.actions = []
+    server.feature_level = 370
     server.seen = []
     if tls:
         server.socket = tls.wrap_socket(server.socket, server_side=True)
@@ -117,6 +121,7 @@ class ScriptedZulip(unittest.TestCase):
         cls.site = cls.server.site
 
     def setUp(self):
+        self.server.feature_level = 370
         self.server.actions = []
         self.server.seen = []
         self.path = self.folder / "zuliprc"

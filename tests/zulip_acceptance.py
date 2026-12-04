@@ -21,12 +21,20 @@ def run(directory):
     topic = "filter-" + uuid.uuid4().hex
     names = ("alpha", "bravo")
     users = {name: realm.request("users/me", profile=name) for name in names}
+    realm.request(f"bots/{users['alpha']['user_id']}", {"default_events_register_stream": CHANNEL},
+                  method="PATCH")
     mentions = {name: f"@**{user['full_name']}|{user['user_id']}**" for name, user in users.items()}
 
     def send(content):
         return realm.request("messages", {"type": "channel", "to": CHANNEL,
                                           "topic": topic, "content": content})["id"]
 
+    replies = topic + "-replies"
+    def post(profile, content):
+        return realm.request("messages", {"type": "channel", "to": CHANNEL,
+                                          "topic": replies, "content": content}, profile=profile)["id"]
+
+    post("alpha", "I started this topic before the listener registered.")
     outputs = {}
     expected = {name: [] for name in names}
     script = Path(__file__).resolve().parents[1] / "bin" / "zulip-mention-listener"
@@ -68,7 +76,21 @@ def run(directory):
                 message = realm.request(f"messages/{message_id}", profile=name)["message"]
                 if message["id"] != message_id:
                     raise AssertionError(f"Message {message_id} did not resolve for {name}")
-    print("Passed real Zulip mention filtering and message link checks for both bots.")
+        first_reply = post("owner", "Reply to the post from before registration")
+        post("alpha", mentions["alpha"])
+        reply = post("bravo", "Reply from another bot")
+        mention = post("owner", mentions["alpha"])
+        barrier = send(" ".join(mentions.values()))
+        for name, notices in (
+            ("alpha", [("topic reply", first_reply), ("topic reply", reply), ("mention", mention), ("mention", barrier)]),
+            ("bravo", [("topic reply", mention), ("mention", barrier)]),
+        ):
+            for kind, mid in notices:
+                expected_line = f"Zulip {kind}: https://{realm.host}/#narrow/id/{mid}"
+                actual = outputs[name].get(timeout=15)
+                if actual != expected_line:
+                    raise AssertionError(f"{name} expected {expected_line!r}, received {actual!r}")
+    print("Passed real Zulip topic replies, mention filtering and message link checks for both bots.")
 
 
 if __name__ == "__main__":

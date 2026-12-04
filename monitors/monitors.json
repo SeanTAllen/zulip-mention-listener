@@ -1,7 +1,7 @@
 [
   {
     "name": "zulip-mentions",
-    "description": "Personal mentions for this session's Zulip bot",
+    "description": "Mentions and topic replies for this session's Zulip bot",
     "command": "exec \"${CLAUDE_PLUGIN_ROOT}/bin/zulip-mention-listener\" --claude"
   }
 ]

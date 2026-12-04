@@ -232,7 +232,7 @@ class CodexLauncher(unittest.TestCase):
 
     def test_new_session_forwards_only_notices_for_first_durable_user_thread(self):
         notice = "Zulip mention: https://realm.example/#narrow/id/42?tag=$(echo)&name='one'"
-        second_notice = "Zulip mention: https://realm.example/#narrow/id/43"
+        second_notice = "Zulip topic reply: https://realm.example/#narrow/id/43"
         warning = "profile warning"
         self.launch(events=[status(OTHER, "idle"), started(OTHER, ephemeral=True),
                             started(OTHER, source="subagent"), started(), started(OTHER)],

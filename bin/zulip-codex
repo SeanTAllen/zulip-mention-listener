@@ -3,7 +3,7 @@ set -eu
 
 usage() {
   printf '%s\n' 'Usage: zulip-codex [resume THREAD_UUID]' \
-    'Start an interactive Codex session with Zulip mentions, or resume a saved thread.'
+    'Start an interactive Codex session with Zulip mentions and topic replies, or resume a saved thread.'
 }
 
 case $# in
