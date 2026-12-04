@@ -1,3 +1,6 @@
+"""
+Read Zulip events and write notices for the enrolled session.
+"""
 use "crypto"
 
 use @zml_default_home[Pointer[U8]]()
@@ -16,7 +19,9 @@ primitive Listener
     Invalid arguments set exit status 2. A listener failure sets exit status 1.
     """
     @zml_handle_interrupt()
-    let usage = "Usage: zulip-mention-listener (--profile PATH | --claude | --codex THREAD_ID)"
+    let usage =
+      "Usage: zulip-mention-listener " +
+      "(--profile PATH | --claude | --codex THREAD_ID)"
     let args = env.args
     try
       var mode: String = ""
@@ -29,10 +34,13 @@ primitive Listener
         let option = _option(name)?
         if option == "--help" then
           if sep < token.size().isize() then error end
-          _Output.notice(usage + "\n\nListen for personal Zulip mentions and topic replies.\n" +
+          _Output.notice(
+            usage +
+            "\n\nListen for personal Zulip mentions and topic replies.\n" +
             "  --profile PATH     Read the private zuliprc at PATH.\n" +
             "  --claude           Run as a Claude Code plugin monitor.\n" +
-            "  --codex THREAD_ID  Print notices for the Codex launcher or for diagnostics.")
+            "  --codex THREAD_ID  Print notices for the Codex launcher " +
+            "or for diagnostics.")
           return
         end
         if (mode.size() > 0) and (mode != option) then error end
@@ -40,7 +48,7 @@ primitive Listener
         if mode == "--claude" then
           if sep < token.size().isize() then error end
         elseif sep < token.size().isize() then
-          argument = token.substring(sep+1)
+          argument = token.substring(sep + 1)
         else
           i = i + 1
           argument = args(i)?
@@ -59,32 +67,41 @@ primitive Listener
         _Stop(env, "Cannot monitor the session output pipe.", true)
         return
       end
-      let id = if mode == "--claude" then
-        if _var(env, "CODEX_THREAD_ID").size() > 0 then
-          _Stop(env, "Start Claude with CODEX_THREAD_ID unset before enrolling.", true)
-          return
-        end
-        _var(env, "CLAUDE_CODE_SESSION_ID")
-      else argument end
+      let id =
+        if mode == "--claude" then
+          if _var(env, "CODEX_THREAD_ID").size() > 0 then
+            _Stop(
+              env,
+              "Start Claude with CODEX_THREAD_ID unset before enrolling.",
+              true)
+            return
+          end
+          _var(env, "CLAUDE_CODE_SESSION_ID")
+        else argument end
       if id.size() == 0 then
         _Stop(env, "The harness did not provide a session ID.", true)
         return
       end
-      let home = _var(env, "HOME", recover val String.copy_cstring(@zml_default_home()) end)
+      let fallback: String =
+        recover val String.copy_cstring(@zml_default_home()) end
+      let home = _var(env, "HOME", fallback)
       if home.size() == 0 then
         _Stop(env, "Cannot locate the session's home directory.", true)
         return
       end
       let digest = SHA256(mode.substring(2) + ":" + id)?
-      let hex: String = recover val
-        let s = String(64)
-        for b in digest.values() do
-          s.push("0123456789abcdef"((b >> 4).usize())?)
-          s.push("0123456789abcdef"((b and 15).usize())?)
+      let hex: String =
+        recover val
+          let s = String(64)
+          for b in digest.values() do
+            s.push("0123456789abcdef"((b >> 4).usize())?)
+            s.push("0123456789abcdef"((b and 15).usize())?)
+          end
+          s
         end
-        s
-      end
-      _Session(env, home + "/.config/pony-zulip/sessions/" + hex + "/zuliprc", true)
+      let path: String =
+        home + "/.config/pony-zulip/sessions/" + hex + "/zuliprc"
+      _Session(env, path, true)
     else
       _Output.status(usage)
       env.exitcode(2)
