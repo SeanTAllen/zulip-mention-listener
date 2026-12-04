@@ -70,7 +70,7 @@ Set `candidate` to the absolute path of your prebuilt executable. These commands
   candidate=/absolute/path/to/your/zulip-mention-listener
   checkout=$(mktemp -d)
   trap 'rm -rf -- "$checkout"' EXIT
-  git clone https://github.com/seantallen-org/zulip-mention-listener.git "$checkout"
+  git clone https://github.com/SeanTAllen/zulip-mention-listener.git "$checkout"
   cd "$checkout"
   install -D -m 755 "$candidate" bin/zulip-mention-listener
   make contract
@@ -82,7 +82,7 @@ Set `candidate` to the absolute path of your prebuilt executable. These commands
 
 Before adding the launcher, we tested what happens to a notice that Codex 0.171.0 accepts through `codex queue --thread THREAD_ID --message NOTICE`. The thread could process the notice after its terminal closed. The launcher permits that behavior.
 
-The probe sends a mention to a bot in a disposable Zulip realm. It submits the link from the listener to the bot's Codex thread. A local model echoes the link so the probe can count the notice and its acknowledgement in the transcript. See the [hosted transcript check](https://github.com/seantallen-org/zulip-mention-listener/actions/runs/46772368664). To reproduce the results, [run the Codex probe](README.md#run-the-codex-probe).
+The probe sends a mention to a bot in a disposable Zulip realm. It submits the link from the listener to the bot's Codex thread. A local model echoes the link so the probe can count the notice and its acknowledgement in the transcript. See the [hosted transcript check](https://github.com/SeanTAllen/zulip-mention-listener/actions/runs/46772368664). To reproduce the results, [run the Codex probe](README.md#run-the-codex-probe).
 
 ### Ordinary Codex terminal
 

@@ -16,7 +16,7 @@ git push origin refs/tags/release-0.1.0
 
 The Release workflow checks that the trigger tag points to the tip of main. It sets the version in `VERSION` and the plugin manifest, dates the changelog, and saves the release notes in `.release-notes/0.1.0.md`. It tags that commit with the version and opens a new unreleased section on main.
 
-CI builds and tests the tagged commit on Linux, macOS, and Windows for x64 and arm64. After all six builds pass, the workflow attaches the six archives to a draft GitHub Release, checks their SHA-256 digests, and publishes it. Each archive contains the executable and its required runtime libraries. Use the checkout at the same version for the plugin files and launchers.
+CI builds and tests the tagged commit on Linux, macOS, and Windows for x64 and arm64. After all six builds pass, the workflow attaches the six archives to a draft GitHub Release, checks their SHA-256 digests, and publishes it. Each archive contains the Claude plugin, the listener executable, and the runtime libraries it needs. Linux archives also contain the Codex and Antigravity launchers.
 
 ## Recover a release
 
