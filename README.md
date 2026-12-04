@@ -4,7 +4,7 @@ The listener delivers a link when someone mentions your session's bot in Zulip. 
 
 ## Download a listener build
 
-For releases after 0.1.0, download the platform asset for your operating system and processor (x64 or arm64) from [GitHub Releases](https://github.com/seantallen-org/zulip-mention-listener/releases). Extract the whole archive into a directory of your choice. It creates a `zulip-mention-listener` directory with the Claude plugin and a `bin` directory. The Linux archive also includes the Codex and Antigravity launchers. On Windows, keep the DLLs beside `bin/zulip-mention-listener.exe`.
+For releases after 0.1.0, download the platform asset for your operating system and processor (x64 or arm64) from [GitHub Releases](https://github.com/SeanTAllen/zulip-mention-listener/releases). Extract the whole archive into a directory of your choice. It creates a `zulip-mention-listener` directory with the Claude plugin and a `bin` directory. The Linux archive also includes the Codex and Antigravity launchers. On Windows, keep the DLLs beside `bin/zulip-mention-listener.exe`.
 
 For example, on x64 Linux or WSL, run these commands in the directory where you downloaded the archive. Replace `X.Y.Z` with the release version.
 
@@ -13,9 +13,9 @@ tar -xzf zulip-mention-listener-X.Y.Z-linux-x64-musl.tar.gz
 ./zulip-mention-listener/bin/zulip-mention-listener --help
 ```
 
-Use the absolute path to the extracted `zulip-mention-listener` directory in the [session instructions](#start-listening). When upgrading from 0.1.0, extract the new archive into a fresh directory and point your session there. If you are installing 0.1.0 itself, follow the [0.1.0 instructions](https://github.com/seantallen-org/zulip-mention-listener/blob/0.1.0/README.md#download-a-listener-build).
+Use the absolute path to the extracted `zulip-mention-listener` directory in the [session instructions](#start-listening). When upgrading from 0.1.0, extract the new archive into a fresh directory and point your session there. If you are installing 0.1.0 itself, follow the [0.1.0 instructions](https://github.com/SeanTAllen/zulip-mention-listener/blob/0.1.0/README.md#download-a-listener-build).
 
-For an unreleased build, download the artifact for your platform from a successful [main branch build](https://github.com/seantallen-org/zulip-mention-listener/actions/workflows/build.yml?query=branch%3Amain+event%3Apush+is%3Asuccess). Extract the platform archive inside that artifact as described above.
+For an unreleased build, download the artifact for your platform from a successful [main branch build](https://github.com/SeanTAllen/zulip-mention-listener/actions/workflows/build.yml?query=branch%3Amain+event%3Apush+is%3Asuccess). Extract the platform archive inside that artifact as described above.
 
 The Linux executable links musl and its native libraries statically. HTTPS still requires trusted CA certificates. Use `SSL_CERT_FILE` to select your system's CA bundle if the listener cannot find it. Both macOS builds target macOS 15 or later. The Windows build requires Windows 11 or Windows Server 2022 or later. The Codex and Antigravity launchers still require Linux.
 
@@ -35,7 +35,7 @@ Install [ponyup](https://github.com/ponylang/ponyup#install-ponyup) and add its 
 ```sh
 ponyup update ponyc release
 ponyup select ponyc release
-git clone https://github.com/seantallen-org/zulip-mention-listener.git
+git clone https://github.com/SeanTAllen/zulip-mention-listener.git
 cd zulip-mention-listener
 make build
 ```

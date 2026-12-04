@@ -17,9 +17,9 @@ All notable changes to this project will be documented in this file. This projec
 
 ### Added
 
-- Download the listener for Linux, macOS, and Windows ([PR #8](https://github.com/seantallen-org/zulip-mention-listener/pull/8))
-- Deliver mentions to Codex ([PR #6](https://github.com/seantallen-org/zulip-mention-listener/pull/6))
-- Deliver mentions to Antigravity CLI ([PR #7](https://github.com/seantallen-org/zulip-mention-listener/pull/7))
-- Deliver replies in topics where the session bot has posted ([PR #10](https://github.com/seantallen-org/zulip-mention-listener/pull/10))
-- Deliver Zulip mentions to Claude Code ([PR #1](https://github.com/seantallen-org/zulip-mention-listener/pull/1))
+- Download the listener for Linux, macOS, and Windows ([PR #8](https://github.com/SeanTAllen/zulip-mention-listener/pull/8))
+- Deliver mentions to Codex ([PR #6](https://github.com/SeanTAllen/zulip-mention-listener/pull/6))
+- Deliver mentions to Antigravity CLI ([PR #7](https://github.com/SeanTAllen/zulip-mention-listener/pull/7))
+- Deliver replies in topics where the session bot has posted ([PR #10](https://github.com/SeanTAllen/zulip-mention-listener/pull/10))
+- Deliver Zulip mentions to Claude Code ([PR #1](https://github.com/SeanTAllen/zulip-mention-listener/pull/1))
 
