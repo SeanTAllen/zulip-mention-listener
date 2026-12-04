@@ -35,4 +35,4 @@ if (!(dumpbin /headers build/package/zulip-mention-listener.exe | Select-String 
 }
 $crt = Join-Path $env:VCToolsRedistDir "$Architecture/Microsoft.VC*.CRT"
 Copy-Item "$crt/vcruntime*.dll" build/package/
-Compress-Archive build/package/*.exe, build/package/*.dll "dist/zulip-mention-listener-windows-$Architecture-ponyc-$Version.zip"
+Compress-Archive LICENSE, build/package/*.exe, build/package/*.dll "dist/zulip-mention-listener-windows-$Architecture-ponyc-$Version.zip"

@@ -72,12 +72,12 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           docker run --rm -e GITHUB_TOKEN -v "$PWD:/work" -w /work alpine:3.24 \
-            sh .github/scripts/build-linux.sh "$CHANNEL" "$VERSION" "$CPU" "$ARCH"
+            sh .ci-scripts/build-linux.sh "$CHANNEL" "$VERSION" "$CPU" "$ARCH"
       - name: Build with the macOS SDK
         env:
           GITHUB_TOKEN: ${{ github.token }}
         if: runner.os == 'macOS'
-        run: bash .github/scripts/build-macos.sh "$CHANNEL" "$VERSION" "$CPU" "$ARCH"
+        run: bash .ci-scripts/build-macos.sh "$CHANNEL" "$VERSION" "$CPU" "$ARCH"
       - name: Set up MSVC
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
@@ -117,7 +117,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./.github/scripts/build-windows.ps1 $env:CHANNEL $env:VERSION $env:ARCH $env:CPU
+        run: ./.ci-scripts/build-windows.ps1 $env:CHANNEL $env:VERSION $env:ARCH $env:CPU
       - name: Extract and test the Linux archive on Ubuntu
         if: runner.os == 'Linux'
         run: |
@@ -136,6 +136,9 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: Expand-Archive (Get-Item dist/*.zip) bin
+      - name: Verify the packaged license
+        shell: bash
+        run: cmp LICENSE bin/LICENSE
       - name: Check HTTPS, mention delivery, and pipe closure
         if: runner.os != 'Linux'
         run: python tests/check_package.py

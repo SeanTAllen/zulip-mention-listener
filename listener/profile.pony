@@ -3,12 +3,14 @@ use "encode/base64"
 use "files"
 
 use @fopen[Pointer[None]](path: Pointer[U8] tag, mode: Pointer[U8] tag)
-use @fread[USize](data: Pointer[U8] tag, size: USize, count: USize, file: Pointer[None])
+use @fread[USize](
+  data: Pointer[U8] tag, size: USize, count: USize, file: Pointer[None])
 use @ferror[I32](file: Pointer[None])
 use @fclose[I32](file: Pointer[None])
 
 class val _Failure
   let message: String
+
   new val create(message': String) => message = message'
 
 class val _Profile
@@ -18,7 +20,12 @@ class val _Profile
   let authorization: String
   let ca: (String | None)
 
-  new val create(site': String, email': String, key': String, ca': (String | None)) ? =>
+  new val create(
+    site': String,
+    email': String,
+    key': String,
+    ca': (String | None)) ?
+  =>
     site = _Origin(site')?
     email = email'
     key = key'
@@ -26,24 +33,27 @@ class val _Profile
     ca = ca'
     if (email.size() == 0) or (key.size() == 0) then error end
     match ca
-    | let path: String => if path.contains(String.from_array([0])) then error end
+    | let path: String =>
+      if path.contains(String.from_array([0])) then error end
     end
 
 primitive _Origin
   fun apply(value: String): String ? =>
     if not value.at("https://") then error end
-    let site: String = if value.at("/", -1) then value.substring(0, -1) else value end
+    let site: String =
+      if value.at("/", -1) then value.substring(0, -1) else value end
     let parts = site.substring(8).split(":")
     if parts.size() > 2 then error end
     let host = parts(0)?
     if (host.size() == 0) or (host.size() > 253) then error end
     for label in host.split(".").values() do
       if (label.size() == 0) or (label.size() > 63) or
-        (label(0)? == '-') or (label(label.size()-1)? == '-')
+        (label(0)? == '-') or (label(label.size() - 1)? == '-')
       then error end
       for c in label.values() do
         if not (((c >= 'a') and (c <= 'z')) or ((c >= 'A') and (c <= 'Z')) or
-          ((c >= '0') and (c <= '9')) or (c == '-')) then error end
+          ((c >= '0') and (c <= '9')) or (c == '-'))
+        then error end
       end
     end
     if parts.size() == 2 then
@@ -59,16 +69,17 @@ primitive _Profiles
     if file.is_null() then
       return _Failure("Cannot open the session's private Zulip profile.")
     end
-    let contents: String = recover val
-      let data = String
-      let buffer = Array[U8].init(0, 8192)
-      repeat
-        let n = @fread(buffer.cpointer(), 1, buffer.size(), file)
-        data.append(buffer, 0, n)
-        if n < buffer.size() then break end
-      until false end
-      data
-    end
+    let contents: String =
+      recover val
+        let data = String
+        let buffer = Array[U8].init(0, 8192)
+        repeat
+          let n = @fread(buffer.cpointer(), 1, buffer.size(), file)
+          data.append(buffer, 0, n)
+          if n < buffer.size() then break end
+        until false end
+        data
+      end
     let ok = @ferror(file) == 0
     @fclose(file)
     if ok then try return parse(contents)? end end
@@ -87,7 +98,7 @@ primitive _Profiles
     var section: (Map[String, String] | None) = None
     var key: (String | None) = None
     var indent: USize = 0
-    let lines = text.clone().>replace("\r\n", "\n").>replace("\r", "\n")
+    let lines = text.clone() .> replace("\r\n", "\n") .> replace("\r", "\n")
     for raw in lines.split("\n").values() do
       let line: String = _trim(raw)?
       if line.at("#") or line.at(";") then continue end
@@ -126,16 +137,23 @@ primitive _Profiles
         let name: String = _trim(line.substring(0, sep))?.lower()
         if fields.contains(name) then error end
         key = name
-        fields(name) = _trim(line.substring(sep+1))?
+        fields(name) = _trim(line.substring(sep + 1))?
       end
     end
     let api = sections("api")?
     let ca = try _field(api, defaults, "cert_bundle")? end
-    _Profile(_field(api, defaults, "site")?, _field(api, defaults, "email")?,
-      _field(api, defaults, "key")?, ca)?
+    _Profile(
+      _field(api, defaults, "site")?,
+      _field(api, defaults, "email")?,
+      _field(api, defaults, "key")?,
+      ca)?
 
-  fun _field(api: Map[String, String] box, defaults: Map[String, String] box,
-    key: String): String ? =>
+  fun _field(
+    api: Map[String, String] box,
+    defaults: Map[String, String] box,
+    key: String)
+    : String ?
+  =>
     let value = try api(key)? else defaults(key)? end
     _trim(value)?
 

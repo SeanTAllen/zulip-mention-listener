@@ -11,7 +11,7 @@ CORE := $(wildcard listener/*.pony)
 
 build: bin/zulip-mention-listener
 
-bin/zulip-mention-listener: $(CORE) cmd/main.pony build/libzml.a Makefile
+bin/zulip-mention-listener: $(CORE) $(wildcard cmd/*.pony) build/libzml.a Makefile
 	$(PONYC) $(PONY_FLAGS) -o build -b zulip-mention-listener cmd
 ifeq ($(shell uname -s),Linux)
 	patchelf --remove-rpath build/zulip-mention-listener
@@ -55,5 +55,9 @@ build/musl/libzml.a: $(NATIVE)
 	$(CC) -r -nostdlib -static -flinker-output=nolto-rel -o build/musl/native.o $^ $(shell pkg-config --static --libs libcurl libxml-2.0 openssl)
 	$(AR) rcs $@ build/musl/native.o
 
-build/musl/zulip-mention-listener: $(CORE) cmd/main.pony build/musl/libzml.a Makefile
+build/musl/zulip-mention-listener: $(CORE) $(wildcard cmd/*.pony) build/musl/libzml.a Makefile
 	$(PONYC) $(PONY_FLAGS) --static -L "$(abspath build/musl)" -o build/musl -b zulip-mention-listener cmd
+
+.PHONY: lint
+lint:
+	pony-lint .

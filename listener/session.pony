@@ -5,14 +5,19 @@ use "time"
 
 primitive _Verify
   fun path(): String => "users/me"
+
 primitive _Settings
   fun path(): String => "server_settings"
+
 primitive _OpenQueue
   fun path(): String => "events"
+
 primitive _Register
   fun path(): String => "register"
+
 primitive _Poll
   fun path(): String => "events"
+
 class val _History
   let event_id: I64
   let bot: I64
@@ -29,10 +34,14 @@ class val _History
     let mid = message_id.string()
     let narrow: String = "[{\"operator\":\"with\",\"operand\":\"" + mid +
       "\"},{\"operator\":\"sender\",\"operand\":" + bot.string() + "}]"
-    path() + "?" + QueryParams([("anchor", mid); ("include_anchor", "false")
-      ("num_before", "1"); ("num_after", "0"); ("narrow", narrow)])
+    path() + "?" + QueryParams(
+      [
+        ("anchor", mid); ("include_anchor", "false"); ("num_before", "1")
+        ("num_after", "0"); ("narrow", narrow)
+      ])
 
-type _Endpoint is (_Verify | _Settings | _OpenQueue | _Register | _Poll | _History)
+type _Endpoint is
+  (_Verify | _Settings | _OpenQueue | _Register | _Poll | _History)
 
 actor _Session
   let _env: Env
@@ -59,52 +68,64 @@ actor _Session
     step()
 
   be step() =>
-    let profile = match _profile
-    | let p: _Profile => p
-    else
-      if _monitor and not (try FileInfo(FilePath(_auth, Path.canonical(_path)?))?.file else false end) then
-        _later(0.25)
-        return
+    let profile =
+      match _profile
+      | let p: _Profile => p
+      else
+        if _monitor and not _profile_exists() then
+          _later(0.25)
+          return
+        end
+        match \exhaustive\ _Profiles.load(_auth, _path)
+        | let err: _Failure => _fail(err.message); return
+        | let p: _Profile => _profile = p; p
+        end
       end
-      match _Profiles.load(_auth, _path)
-      | let err: _Failure => _fail(err.message); return
-      | let p: _Profile => _profile = p; p
-      end
-    end
     if not _verify_user and (_history is None) then
       match _drain(profile.site)
       | let failure: _Failure => _fail(failure.message); return
       end
     end
     var form: (String | None) = None
-    let endpoint: _Endpoint = if _verify_user then
-      _Verify
-    elseif _need_settings then
-      _Settings
-    elseif (_queue is None) and _topics then
-      _OpenQueue
-    elseif _queue is None then
-      form = String.from_array(FormEncoder([("event_types", "[\"message\"]"); ("fetch_event_types", "[]")
-        ("apply_markdown", "true"); ("narrow", "[[\"is\",\"mentioned\"]]")]))
-      _Register
-    else
-      match _history
-      | let h: _History => h
-      else _Poll end
-    end
-    let target: String = match (endpoint, _queue)
-    | (_OpenQueue, _) =>
-      _OpenQueue.path() + "?" + QueryParams([("event_types", "[\"message\"]")
-        ("apply_markdown", "true"); ("dont_block", "true")])
-    | (let h: _History, _) => h.target()
-    | (_Poll, let q: String) =>
-      _Poll.path() + "?" + QueryParams([("queue_id", q); ("last_event_id", _cursor.string())])
-    else endpoint.path() end
-    let read_bad_request = match endpoint
+    let endpoint: _Endpoint =
+      if _verify_user then
+        _Verify
+      elseif _need_settings then
+        _Settings
+      elseif (_queue is None) and _topics then
+        _OpenQueue
+      elseif _queue is None then
+        form =
+          String.from_array(FormEncoder(
+            [
+              ("event_types", "[\"message\"]"); ("fetch_event_types", "[]")
+              ("apply_markdown", "true"); ("narrow", "[[\"is\",\"mentioned\"]]")
+            ]))
+        _Register
+      else
+        match _history
+        | let h: _History => h
+        else _Poll end
+      end
+    let target: String =
+      match (endpoint, _queue)
+      | (_OpenQueue, _) =>
+        _OpenQueue.path() + "?" + QueryParams(
+          [
+            ("event_types", "[\"message\"]"); ("apply_markdown", "true")
+            ("dont_block", "true")
+          ])
+      | (let h: _History, _) => h.target()
+      | (_Poll, let q: String) =>
+        _Poll.path() + "?" + QueryParams(
+          [("queue_id", q); ("last_event_id", _cursor.string())])
+      else endpoint.path() end
+    let read_bad_request =
+      match endpoint
       | _Poll | let h: _History => true
       else false end
     (let status, let body) = _Transport(profile, target, form, read_bad_request)
-    match status
+    match \exhaustive\ status
     | _Interrupted => _retry()
     | let failure: _Failure => _fail(failure.message)
     | 401 => _refresh(profile)
@@ -144,44 +165,59 @@ actor _Session
             let wait = _backoff.expired()
             _queue = None
             if wait == 0 then
-              _Output.notice("Zulip mention listener lost its event queue. Check Zulip for missed messages.")
+              _Output.notice(
+                "Zulip mention listener lost its event queue. " +
+                "Check Zulip for missed messages.")
               step()
             else _later(wait) end
             return
           end
         end
       end
-      _fail("Zulip rejected " + endpoint.path() + " (HTTP " + code.string() + ").")
+      _fail(
+        "Zulip rejected " + endpoint.path() + " (HTTP " + code.string() + ").")
     end
+
+  fun _profile_exists(): Bool =>
+    try FileInfo(FilePath(_auth, Path.canonical(_path)?))?.file
+    else false end
 
   fun ref _success(endpoint: _Endpoint, obj: JSONObject, profile: _Profile):
     (_Failure | None) =>
     try
-      match endpoint
+      match \exhaustive\ endpoint
       | _Verify =>
         if obj("is_bot")? isnt true then
           return _Failure("Select the session bot's Zulip profile.")
         end
-        let id = try _Number(obj("user_id")?, 1)? else return _Number.failure() end
+        let id =
+          try _Number(obj("user_id")?, 1)?
+          else return _Number.failure() end
         match _id
         | let prior: I64 if prior != id =>
-          return _Failure("The refreshed Zulip profile belongs to another user.")
+          return _Failure(
+            "The refreshed Zulip profile belongs to another user.")
         end
         _id = id
         _verify_user = false
       | _Settings =>
-        _topics = match obj.get_or_else("zulip_feature_level", I64(0))
+        _topics =
+          match obj.get_or_else("zulip_feature_level", I64(0))
           | let level: I64 => level >= 371
           else return _Failure("Zulip returned an invalid feature level.") end
         _need_settings = false
       | _Register | _OpenQueue =>
         let q = obj("queue_id")? as String
-        if q.size() == 0 then return _Failure("Zulip returned an invalid event queue.") end
+        if q.size() == 0 then
+          return _Failure("Zulip returned an invalid event queue.")
+        end
         if endpoint is _OpenQueue then
           _events = (obj("events")? as JSONArray).values()
           _cursor = -1
         else
-          _cursor = try _Number(obj("last_event_id")?, -1)? else return _Number.failure() end
+          _cursor =
+            try _Number(obj("last_event_id")?, -1)?
+            else return _Number.failure() end
         end
         _queue = q
         _Output.status("Listening for Zulip mentions.")
@@ -201,7 +237,9 @@ actor _Session
           then
             return _Failure("Zulip returned an invalid topic history result.")
           end
-          _Output.notice("Zulip topic reply: " + profile.site + "/#narrow/id/" + h.message_id.string())
+          _Output.notice(
+            "Zulip topic reply: " + profile.site + "/#narrow/id/" +
+            h.message_id.string())
         end
         _finish_history(h)
       end
@@ -221,12 +259,16 @@ actor _Session
       try
         while events.has_next() do
           let event = events.next()? as JSONObject
-          let eid = try _Number(event("id")?, 0)? else return _Number.failure() end
+          let eid =
+            try _Number(event("id")?, 0)?
+            else return _Number.failure() end
           if eid <= _cursor then continue end
           match _Notice(event, _id as I64, site, _topics)
           | let err: _Failure => return err
           | let line: String => _Output.notice(line)
-          | let mid: I64 => _history = _History(eid, mid, _id as I64); return None
+          | let mid: I64 =>
+            _history = _History(eid, mid, _id as I64)
+            return None
           end
           _cursor = eid
         end
@@ -238,13 +280,14 @@ actor _Session
     None
 
   fun ref _refresh(old: _Profile) =>
-    match _Profiles.load(_auth, _path)
+    match \exhaustive\ _Profiles.load(_auth, _path)
     | let err: _Failure => _fail(err.message)
     | let p: _Profile =>
       if (p.email != old.email) or (p.site != old.site) then
         _fail("The refreshed Zulip profile has a different identity.")
       elseif p.key == old.key then
-        _fail("Zulip refused authentication. Refresh enrollment and restart the listener.")
+        _fail("Zulip refused authentication. " +
+          "Refresh enrollment and restart the listener.")
       else
         _profile = p
         _verify_user = true
@@ -253,7 +296,9 @@ actor _Session
     end
 
   fun ref _retry(minimum: F64 = 0) =>
-    if _backoff.first() then _Output.status("Zulip connection interrupted. Retrying.") end
+    if _backoff.first() then
+      _Output.status("Zulip connection interrupted. Retrying.")
+    end
     _later(_backoff.retry(minimum))
 
   fun _later(seconds: F64) =>
@@ -265,6 +310,7 @@ actor _Session
 
 class _Wake is TimerNotify
   let _session: _Session
+
   new iso create(session: _Session) => _session = session
   fun ref apply(timer: Timer, count: U64): Bool => _session.step(); false
 
@@ -280,10 +326,11 @@ primitive _RetryAfter
   fun apply(body: String): F64 =>
     try
       let obj = JSONParser.parse(body) as JSONObject
-      let seconds = match obj("retry-after")?
-      | let n: I64 => n.f64()
-      | let n: F64 => n
-      else return 0 end
+      let seconds =
+        match obj("retry-after")?
+        | let n: I64 => n.f64()
+        | let n: F64 => n
+        else return 0 end
       if (seconds > 0) and (seconds <= 9_223_372_036) then return seconds end
     end
     0
@@ -293,7 +340,8 @@ primitive _Notice
     (String | I64 | _Failure | None) =>
     try
       if not _TextIs(event("type")?, "message") then return None end
-      let flags = try event("flags")? as JSONArray
+      let flags =
+        try event("flags")? as JSONArray
         else return _Failure("Zulip returned invalid message flags.") end
       var mentioned = false
       for flag in flags.values() do
@@ -301,9 +349,13 @@ primitive _Notice
       end
       if not (mentioned or topics) then return None end
       let message = event("message")? as JSONObject
-      let sender = try _Number(message("sender_id")?, 1)? else return _Number.failure() end
+      let sender =
+        try _Number(message("sender_id")?, 1)?
+        else return _Number.failure() end
       if sender == id then return None end
-      let mid = try _Number(message("id")?, 1)? else return _Number.failure() end
+      let mid =
+        try _Number(message("id")?, 1)?
+        else return _Number.failure() end
       if mentioned then
         if not _TextIs(message("content_type")?, "text/html") then
           return _Failure("Zulip returned an unrendered message.")

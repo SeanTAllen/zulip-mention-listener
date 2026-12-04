@@ -23,7 +23,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           version=$(gh api repos/ponylang/ponyc/releases/latest --jq .tag_name)
-          sh .github/scripts/install-ponyc.sh release "$version"
+          sh .ci-scripts/install-ponyc.sh release "$version"
           echo "$HOME/.local/share/ponyup/bin" >> "$GITHUB_PATH"
       - run: shellcheck bin/zulip-agy bin/zulip-codex bin/zulip-codex-worker tests/acceptance.sh tests/realm/realm.sh
       - run: make test PONYC="ponyc --cpu=x86-64"

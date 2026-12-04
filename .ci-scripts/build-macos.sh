@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-sh .github/scripts/install-ponyc.sh "$1" "$2"
+sh .ci-scripts/install-ponyc.sh "$1" "$2"
 export PATH="$HOME/.local/share/ponyup/bin:$PATH"
 openssl=$(brew --prefix openssl@3)
 sdk=$(xcrun --show-sdk-path)
@@ -19,4 +19,4 @@ esac
 lipo "$exe" -verify_arch "$arch"
 otool -L "$exe" | tee build/install-names
 awk 'NR > 1 && $1 !~ /^\/(usr\/lib|System\/Library)\// { exit 1 }' build/install-names
-tar -czf "dist/zulip-mention-listener-macos-$4-ponyc-$2.tar.gz" -C bin zulip-mention-listener
+tar -czf "dist/zulip-mention-listener-macos-$4-ponyc-$2.tar.gz" -C bin zulip-mention-listener -C "$PWD" LICENSE
