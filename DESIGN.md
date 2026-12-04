@@ -1,6 +1,6 @@
 # How a mention reaches a session
 
-The executable starts in `cmd/`. The Pony code in `listener/` reads the profile, manages the Zulip queue, and checks each event for a personal mention. The C code in `native/` calls libcurl for HTTPS requests and passes HTML start and end tags from the libxml2 SAX parser to Pony. A separate thread in the C code detects when the monitor's output pipe closes during a blocking call.
+The executable starts in `cmd/`. The Pony code in `listener/` reads the profile, manages the Zulip queue, and checks each event for a personal mention or a topic reply. The C code in `native/` calls libcurl for HTTPS requests and passes HTML start and end tags from the libxml2 SAX parser to Pony. A separate thread in the C code detects when the monitor's output pipe closes during a blocking call.
 
 ## Session and profile
 
@@ -20,7 +20,7 @@ The executable also accepts `--profile PATH` for immediate use with a bot profil
 
 A worker subscribes to the server's thread events before the terminal starts. For a new session, the worker takes the ID from the first user thread the terminal creates. For `resume UUID`, it waits for the server to report the requested thread as idle or active. It then starts the listener for that ID. The worker keeps the same ID for the life of the terminal.
 
-The worker submits each mention to the selected thread over the private Unix socket. It uses `thread/queue/add`, the same request as `codex queue`. It passes the notice to `jq` on standard input to keep the link out of process arguments. The worker waits for a reply before submitting the next notice. If the server rejects a request or the reply times out, the worker stops forwarding without retrying. It reports forwarding failures and listener warnings on standard error. The server stays available to the terminal if forwarding stops.
+The worker submits each notice to the selected thread over the private Unix socket. It uses `thread/queue/add`, the same request as `codex queue`. It passes the notice to `jq` on standard input to keep the link out of process arguments. The worker waits for a reply before submitting the next notice. If the server rejects a request or the reply times out, the worker stops forwarding without retrying. It reports forwarding failures and listener warnings on standard error. The server stays available to the terminal if forwarding stops.
 
 The worker receives a signal when the terminal process exits, including after a forced kill. It sends `SIGTERM` to its private process group to stop the listener and server. The worker gives its jobs a bounded time to exit. It removes the launcher directory and sends `SIGKILL` to any remaining processes in the group. If Codex itself requires `SIGKILL`, an inactive socket and lock can remain in its per-user daemon directory. Zulip messages sent while the listener is down stay in Zulip. Codex can process a notice it already accepted after the terminal exits or when the user resumes the thread.
 
@@ -28,7 +28,7 @@ The worker receives a signal when the terminal process exits, including after a 
 
 Antigravity starts `bin/zulip-agy` as a daemon through its `run_command` tool. The daemon takes a lock for the conversation before it runs `zulip-enroll --session "antigravity:<conversation UUID>"`. This prevents a second daemon from enrolling or listening for the same conversation at the same time. The helper returns the private profile path. The daemon passes that path to the listener with `--profile`.
 
-For each mention, the daemon calls `agentapi send-message` with its own conversation ID and the notice. The command uses the credentials that Antigravity supplies to `run_command`. Antigravity delivers the notice as a system notification. The URL appears briefly in local process arguments. The daemon reports queue warnings in its output. If it cannot confirm delivery, it reports the failure and stops.
+For each notice, the daemon calls `agentapi send-message` with its own conversation ID and the notice. The command uses the credentials that Antigravity supplies to `run_command`. Antigravity delivers the notice as a system notification. The URL appears briefly in local process arguments. The daemon reports queue warnings in its output. If it cannot confirm delivery, it reports the failure and stops.
 
 Antigravity can deliver a waiting notice at the next model step in the same turn. The acceptance test holds a model response open while the other conversation acknowledges its own mention. When the test releases the response, the model calls a tool. Antigravity includes the waiting mention with the tool result. [Test Antigravity CLI](README.md#test-antigravity-cli)
 
@@ -36,11 +36,13 @@ Exiting the terminal stops the listener. A notice that Antigravity already accep
 
 ## Event queue
 
-The listener fetches `GET /api/v1/users/me` to confirm the profile belongs to a bot and get its numeric user ID. It verifies the HTTPS certificate and refuses redirects. It registers a Zulip queue for new message events with the `is:mentioned` filter and rendered message content. Registration supplies the queue ID and starting event ID. The listener uses these values to poll `GET /api/v1/events`.
+The listener fetches `GET /api/v1/users/me` to confirm the profile belongs to a bot and get its numeric user ID. It verifies the HTTPS certificate and refuses redirects. It checks the feature level at `GET /api/v1/server_settings`. On Zulip 10.0 or later it registers a queue with a nonblocking `GET /api/v1/events` and processes any events returned at registration. This registration method bypasses the bot’s default event channel, which could otherwise exclude personal mentions in direct messages or other channels. The queue receives new messages with rendered content across the bot’s subscriptions. On earlier servers it registers the original mention-only queue with `POST /api/v1/register`. The listener uses the queue ID and event cursor to poll `GET /api/v1/events`.
 
-Zulip's mention flags also cover messages that should produce no personal notice. For each new message, the listener requires the `mentioned` flag and a rendered `span` with the `user-mention` class and the bot's exact `data-user-id`. It excludes silent mentions and descendants of `blockquote`, `pre`, and `code`. One matching span is enough. The listener constructs the link from the profile's site and the numeric message ID. It flushes one notice line to standard output.
+Zulip's mention flags also cover messages that should produce no personal notice. For a personal mention, the listener requires the `mentioned` flag and a rendered `span` with the `user-mention` class and the bot's exact `data-user-id`. It excludes silent mentions and descendants of `blockquote`, `pre`, and `code`. One matching span is enough. The listener constructs the link from the profile's site and the numeric message ID. It flushes one notice line to standard output.
 
-Claude Code consumes that line as a monitor event. An idle session can start a turn. If a turn is active, Claude queues the event until the turn ends. In the acceptance test, a local model echoes the link from the event. The test checks both sessions' transcripts to confirm which session processed the link and when. In a separate hosted-model run, Claude Code 2.1.333 replied with the exact link without a tool call.
+The listener skips messages from the bot itself. For each remaining channel message without a personal mention, it checks for an earlier post by the bot. It calls `GET /api/v1/messages` with the bot's numeric sender ID and the `with` filter for the new message ID. Zulip resolves that ID to its current conversation. The query requests one message before the new message ID and excludes the new message. A match produces one topic reply notice. The listener skips the notice if the message has been deleted or the bot has lost access. It retains the rest of the event batch while a lookup is pending.
+
+Claude Code consumes each notice as a monitor event. An idle session can start a turn. If a turn is active, Claude queues the event until the turn ends. In the acceptance test, a local model echoes the link from the event. The test checks both sessions' transcripts to confirm which session processed the link and when. In a separate hosted-model run, Claude Code 2.1.333 replied with the exact link without a tool call.
 
 ## Interrupted delivery
 

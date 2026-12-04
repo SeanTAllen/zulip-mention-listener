@@ -66,7 +66,7 @@ forward() {
   [[ $thread =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]] || return 1
   bound_thread=$thread
   while IFS= read -r notice; do
-    if [[ $notice == 'Zulip mention: https://'* ]]; then
+    if [[ $notice == 'Zulip mention: https://'* || $notice == 'Zulip topic reply: https://'* ]]; then
       IFS= read -r message_id </proc/sys/kernel/random/uuid || return 1
       jq -Rc --arg thread "$thread" --arg id "$message_id" '
         {id:2, method:"thread/queue/add", params:{threadId:$thread, clientUserMessageId:$id,

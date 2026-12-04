@@ -147,6 +147,53 @@ class ExecutableContract(ScriptedZulip):
         self.assertGreaterEqual(attempts[1] - attempts[0], 1.9)
         self.assertEqual(self.notices, [f"Zulip mention: {self.site}/#narrow/id/631"])
 
+    def test_topic_history_retry_and_delivery_order(self):
+        self.server.feature_level = 371
+        events = [message_event(i, 100 + i) for i in range(8)]
+        for event in events[1:7]:
+            event["flags"] = []
+        events[1]["message"]["type"] = "private"
+        events[2]["message"]["sender_id"] = 21
+        events[2]["flags"] = ["mentioned"]
+        self.listen([(200, {"is_bot": True, "user_id": 21}),
+                     (200, {"queue_id": "q", "events": events}), (503, {}),
+                     (200, {"messages": [{"id": 90, "sender_id": 21}]}),
+                     (200, {"messages": []}), (400, {"code": "BAD_NARROW"}),
+                     (200, {"messages": [{"id": 90, "sender_id": 21}]})])
+        base = self.site + "/#narrow/id/"
+        self.assertEqual(self.notices, ["Zulip mention: " + base + "100",
+                                       "Zulip topic reply: " + base + "103",
+                                       "Zulip topic reply: " + base + "106",
+                                       "Zulip mention: " + base + "107"])
+        self.assertEqual(self.server.seen[2][:2], ("GET", "/api/v1/events"))
+        self.assertEqual(self.server.seen[2][2], {"dont_block": "true", "event_types": '["message"]',
+                                                 "apply_markdown": "true"})
+        queries = [params for _, path, params, _ in self.server.seen if path.endswith("/messages")]
+        self.assertEqual([params["anchor"] for params in queries], ["103", "103", "104", "105", "106"])
+        for params in queries:
+            self.assertEqual(json.loads(params["narrow"]),
+                             [{"operator": "with", "operand": params["anchor"]},
+                              {"operator": "sender", "operand": 21}])
+            self.assertEqual((params["num_before"], params["num_after"], params["include_anchor"]),
+                             ("1", "0", "false"))
+        self.assertEqual(self.server.seen[-1][2]["last_event_id"], "7")
+
+    def test_invalid_topic_history_stops_delivery(self):
+        self.server.feature_level = 371
+        event = dict(message_event(), flags=[])
+        for response, error in [
+            ((400, {"code": "OTHER"}), "HTTP 400"),
+            ((200, {}), "incomplete"),
+            ((200, {"messages": [{"id": 1, "sender_id": 42}]}), "invalid topic history"),
+            ((200, {"messages": [{"id": 632, "sender_id": 21}]}), "invalid topic history"),
+        ]:
+            with self.subTest(response=response):
+                self.server.actions.clear()
+                self.assertIn(error, self.listen([(200, {"is_bot": True, "user_id": 21}),
+                                                  (200, {"queue_id": "q", "events": [event]}),
+                                                  response]))
+                self.assertEqual(self.notices, [])
+
     def test_register_retry_expiry_and_replay(self):
         user = (200, {"result": "success", "is_bot": True, "user_id": 21})
         first = (200, {"result": "success", "queue_id": "queue-one", "last_event_id": 17})
@@ -162,12 +209,12 @@ class ExecutableContract(ScriptedZulip):
                      (200, {"result": "success", "events": [message_event(0, 810)]})])
         self.assertEqual(self.notices, [
             f"Zulip mention: {self.site}/#narrow/id/631",
-            "Zulip mention listener lost its event queue. Check Zulip for missed mentions.",
+            "Zulip mention listener lost its event queue. Check Zulip for missed messages.",
             f"Zulip mention: {self.site}/#narrow/id/810",
         ])
         seen = self.server.seen
         self.assertEqual(seen[0][:3], ("GET", "/api/v1/users/me", {}))
-        registration = {k: json.loads(v) for k, v in seen[1][2].items()}
+        registration = {k: json.loads(v) for k, v in seen[2][2].items()}
         self.assertEqual(registration, {"event_types": ["message"], "fetch_event_types": [],
                                        "apply_markdown": True, "narrow": [["is", "mentioned"]]})
         self.assertEqual([r[:2] for r in seen if r[1].endswith("register")],
@@ -227,11 +274,11 @@ class ExecutableContract(ScriptedZulip):
                      replace_key, (200, {"result": "success", "is_bot": True, "user_id": 21}),
                      (200, {"result": "success", "events": [message_event()]})])
         requests = self.server.seen
-        self.assertEqual(requests[3][2], {"queue_id": "old", "last_event_id": "8"})
-        self.assertEqual(requests[3][2], requests[5][2])
+        self.assertEqual(requests[4][2], {"queue_id": "old", "last_event_id": "8"})
+        self.assertEqual(requests[4][2], requests[6][2])
         header = "Basic " + base64.b64encode(f"test@example.com:{ROTATED_KEY}".encode()).decode()
-        self.assertEqual(requests[4][1:], ("/api/v1/users/me", {}, header))
-        self.assertEqual(requests[5][3], header)
+        self.assertEqual(requests[5][1:], ("/api/v1/users/me", {}, header))
+        self.assertEqual(requests[6][3], header)
         self.assertEqual(self.notices, [f"Zulip mention: {self.site}/#narrow/id/631"])
 
     def test_refuse_rotated_identity(self):
@@ -243,7 +290,7 @@ class ExecutableContract(ScriptedZulip):
                               replace_user, (200, {"result": "success", "is_bot": True, "user_id": 22})])
         self.assertIn("another user", reason)
         self.assertEqual(self.notices, [])
-        self.assertEqual(len(self.server.seen), 4)
+        self.assertEqual(len(self.server.seen), 5)
 
     def test_human_profile_does_not_register(self):
         reason = self.listen([(200, {"result": "success", "is_bot": False, "user_id": 21})])
@@ -304,7 +351,7 @@ class ExecutableContract(ScriptedZulip):
             result = subprocess.run([EXECUTABLE, "--profile", self.path], stdout=full,
                                     stderr=subprocess.PIPE, timeout=6)
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(len(self.server.seen), 3)
+        self.assertEqual(len(self.server.seen), 4)
 
     def test_default_ca_file_from_environment(self):
         write_profile(self.path, self.site)
