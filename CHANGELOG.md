@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file. This projec
 
 ### Changed
 
+- Install the listener from one release archive ([PR #12](https://github.com/SeanTAllen/zulip-mention-listener/pull/12))
 
 ## [0.1.0] - 2026-12-04
 
