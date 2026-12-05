@@ -1,0 +1,24 @@
+name: Announce a release
+on:
+  push:
+    tags: ['announce-[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+concurrency: release-announcement
+
+jobs:
+  announce:
+    concurrency: release-assets-${{ github.sha }}
+    if: github.event.deleted != true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - name: Publish the GitHub Release and rotate release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .ci-scripts/announce-release.sh

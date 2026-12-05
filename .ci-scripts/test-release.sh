@@ -43,18 +43,21 @@ git push origin "refs/tags/$GITHUB_REF_NAME"
 git checkout -q --detach "$trigger"
 bash "$scripts/prepare-release.sh"
 test "$(git show 0.1.0:VERSION)" = 0.1.0
-test "$(git show 0.1.0:.release-notes/0.1.0.md)" = 'First release.'
+test "$(git show 0.1.0:.release-notes/next-release.md)" = 'First release.'
+test -z "$(git ls-remote origin refs/tags/release-0.1.0)"
 git show origin/main:CHANGELOG.md | grep -F '## [unreleased] - unreleased'
+prepared=$(git rev-parse origin/main)
 git checkout -q --detach "$trigger"
-: > "$GITHUB_OUTPUT"
 bash "$scripts/prepare-release.sh"
-grep -Fx "source=$(git rev-parse '0.1.0^{commit}')" "$GITHUB_OUTPUT"
-export TRIGGER_OID
-TRIGGER_OID=$(git rev-parse "$GITHUB_REF_NAME")
-grep -Fx "trigger_oid=$TRIGGER_OID" "$GITHUB_OUTPUT"
+test "$(git rev-parse origin/main)" = "$prepared"
 
-git checkout -q --detach 0.1.0
-mkdir downloads "$work/assets"
+fresh_checkout() {
+  git clone -q -b main "$work/origin" "$work/$1"
+  cd "$work/$1"
+  git checkout -q --detach 0.1.0
+}
+mkdir "$work/assets"
+export GITHUB_REF=refs/tags/0.1.0
 export store="$work/assets"
 gh() {
   case "$2" in
@@ -73,7 +76,10 @@ gh() {
         if [[ $scenario == interrupted ]]; then return 1; fi
       done
       if [[ $scenario == corrupt ]]; then echo damaged >> "$store/$asset_name"; fi ;;
-    edit) echo false > "$store/state" ;;
+    edit)
+      [[ $4 == --notes-file && $6 == --draft=false && $7 == --latest ]]
+      cp "$5" "$store/body"
+      echo false > "$store/state" ;;
     *) return 1 ;;
   esac
 }
@@ -81,26 +87,46 @@ export -f gh
 export asset_name=zulip-mention-listener-0.1.0-macos-arm64.tar.gz
 for scenario in interrupted corrupt complete; do
   export scenario
+  fresh_checkout "$scenario"
+  bash "$scripts/check-release-tag.sh"
+  mkdir downloads
   for target in linux-{x64,arm64}-musl macos-{x64,arm64} windows-{x64,arm64}; do
     ext=tar.gz
     if [[ $target == windows-* ]]; then ext=zip; fi
     echo "$target" > "downloads/zulip-mention-listener-$target-ponyc-1.$ext"
   done
   if [[ $scenario == complete ]]; then
-    bash "$scripts/publish-release.sh"
-    test "$(cat "$store/state")" = false
+    bash "$scripts/upload-release.sh"
+    test "$(cat "$store/state")" = true
   else
-    if bash "$scripts/publish-release.sh"; then exit 1; fi
+    if bash "$scripts/upload-release.sh"; then exit 1; fi
     test "$(cat "$store/state")" = true
   fi
 done
 
-ref="refs/tags/$GITHUB_REF_NAME"
-git push --force origin "HEAD:$ref"
-if bash "$scripts/remove-release-trigger.sh"; then exit 1; fi
-git ls-remote --exit-code origin "$ref"
-git push --force origin "$ref:$ref"
-bash "$scripts/remove-release-trigger.sh"
-bash "$scripts/remove-release-trigger.sh"
-test -z "$(git ls-remote origin "$ref")"
-git ls-remote --exit-code origin refs/tags/0.1.0
+test "$(git rev-parse origin/main)" = "$prepared"
+git ls-remote --exit-code origin refs/tags/announce-0.1.0
+git ls-remote --exit-code origin refs/tags/latest-release
+(cd "$store" && sha256sum zulip-*) > "$work/digests"
+
+fresh_checkout announce
+git switch -q --detach origin/main
+echo 'Next release.' >> .release-notes/next-release.md
+git -c user.name=Test -c user.email=test@example.org commit -qam 'Notes for another release'
+git push origin HEAD:refs/heads/main
+git checkout -q --detach 0.1.0
+export GITHUB_REF=refs/tags/announce-0.1.0
+bash "$scripts/announce-release.sh"
+[[ $(cat "$store/state") == false ]]
+grep -F 'First release.' "$store/body"
+grep -F 'First release' "$store/body"
+! grep -Fq 'Next release.' "$store/body" || exit 1
+test "$(git show origin/main:.release-notes/0.1.0.md)" = 'First release.'
+test "$(git show origin/main:.release-notes/next-release.md)" = 'Next release.'
+test -z "$(git ls-remote origin refs/tags/announce-0.1.0)"
+announced=$(git rev-parse origin/main)
+fresh_checkout retry-announcement
+export GITHUB_REF=refs/tags/0.1.0
+bash "$scripts/announce-release.sh"
+test "$(git rev-parse origin/main)" = "$announced"
+(cd "$store" && sha256sum -c "$work/digests")

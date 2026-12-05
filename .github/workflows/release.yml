@@ -1,54 +1,45 @@
 name: Release
-
 on:
   push:
-    tags: ['release-[0-9]+.[0-9]+.[0-9]+']
+    tags: ['[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
 
-concurrency: release
 permissions:
   contents: read
+concurrency: release-build
 
 jobs:
-  prepare:
-    if: github.event.deleted == false
+  validate:
+    if: github.event.deleted != true
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    outputs:
-      source: ${{ steps.prepare.outputs.source }}
-      trigger_oid: ${{ steps.prepare.outputs.trigger_oid }}
     steps:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-      - id: prepare
-        run: bash .ci-scripts/prepare-release.sh
-
+      - run: bash .ci-scripts/check-release-tag.sh
   build:
-    needs: prepare
+    needs: validate
     uses: ./.github/workflows/build.yml
     with:
-      source: ${{ needs.prepare.outputs.source }}
-
-  publish:
-    needs: [prepare, build]
+      source: ${{ github.sha }}
+  upload:
+    concurrency: release-assets-${{ github.sha }}
+    needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ needs.prepare.outputs.source }}
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          token: ${{ secrets.RELEASE_TOKEN }}
       - uses: actions/download-artifact@v4
         with:
           pattern: zulip-mention-listener-*-ponyc-*
           merge-multiple: true
           path: downloads
-      - name: Publish tested packages
+      - name: Upload verified assets and trigger announcement
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash .ci-scripts/publish-release.sh
-      - name: Remove the published release trigger
-        env:
-          TRIGGER_OID: ${{ needs.prepare.outputs.trigger_oid }}
-        run: bash .ci-scripts/remove-release-trigger.sh
+        run: bash .ci-scripts/upload-release.sh
