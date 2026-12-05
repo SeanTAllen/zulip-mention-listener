@@ -69,6 +69,7 @@ gh() {
       fi ;;
     create) echo true > "$store/state" ;;
     upload)
+      [[ $scenario != repeat-build ]] || return 1
       shift 3
       for asset in "$@"; do
         [[ $asset == --clobber ]] && continue
@@ -79,13 +80,14 @@ gh() {
     edit)
       [[ $4 == --notes-file && $6 == --draft=false && $7 == --latest ]]
       cp "$5" "$store/body"
-      echo false > "$store/state" ;;
+      echo false > "$store/state"
+      if [[ $scenario == lost-reply ]]; then return 1; fi ;;
     *) return 1 ;;
   esac
 }
 export -f gh
 export asset_name=zulip-mention-listener-0.1.0-macos-arm64.tar.gz
-for scenario in interrupted corrupt complete; do
+for scenario in interrupted corrupt complete repeat-build; do
   export scenario
   fresh_checkout "$scenario"
   bash "$scripts/check-release-tag.sh"
@@ -95,7 +97,7 @@ for scenario in interrupted corrupt complete; do
     if [[ $target == windows-* ]]; then ext=zip; fi
     echo "$target" > "downloads/zulip-mention-listener-$target-ponyc-1.$ext"
   done
-  if [[ $scenario == complete ]]; then
+  if [[ $scenario == complete || $scenario == repeat-build ]]; then
     bash "$scripts/upload-release.sh"
     test "$(cat "$store/state")" = true
   else
@@ -116,10 +118,16 @@ git -c user.name=Test -c user.email=test@example.org commit -qam 'Notes for anot
 git push origin HEAD:refs/heads/main
 git checkout -q --detach 0.1.0
 export GITHUB_REF=refs/tags/announce-0.1.0
+export scenario=lost-reply
+if bash "$scripts/announce-release.sh"; then exit 1; fi
+[[ $(cat "$store/state") == false ]]
+git ls-remote --exit-code origin refs/tags/announce-0.1.0
+fresh_checkout resume-publication
+export scenario=complete
 bash "$scripts/announce-release.sh"
 [[ $(cat "$store/state") == false ]]
 grep -F 'First release.' "$store/body"
-grep -F 'First release' "$store/body"
+grep -Fx -- '- First release' "$store/body"
 ! grep -Fq 'Next release.' "$store/body" || exit 1
 test "$(git show origin/main:.release-notes/0.1.0.md)" = 'First release.'
 test "$(git show origin/main:.release-notes/next-release.md)" = 'Next release.'
