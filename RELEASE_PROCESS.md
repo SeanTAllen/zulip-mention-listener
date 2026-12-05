@@ -6,20 +6,36 @@ For a user-visible change, add the corresponding label to the PR before merge. U
 
 ## Start a release
 
-Use a checkout with push access to this repository. Wait for CI and both bots to finish on main. Check the unreleased changelog and the accumulated release notes. Choose a version with three numeric components. Start at `0.1.0` or higher. For each subsequent release, choose a version greater than the value in `VERSION`. The example below uses `0.1.0`.
+Configure the repository Actions secret `RELEASE_TOKEN` with a fine-grained personal access token for this repository. Grant Contents read and write permission. Prepare and Release use this credential to push the tags that trigger the next workflow.
+
+Wait for CI and both changelog bots to finish on main. Check the unreleased changelog and pending release notes. Choose a version greater than the current `VERSION`. To start 0.1.2, run:
 
 ```sh
 git fetch origin main
-git tag release-0.1.0 origin/main
-git push origin refs/tags/release-0.1.0
+git tag release-0.1.2 origin/main
+git push origin refs/tags/release-0.1.2
 ```
 
-The Release workflow checks that the trigger tag points to the tip of main. It sets the version in `VERSION` and the plugin manifest, dates the changelog, and saves the release notes in `.release-notes/0.1.0.md`. It tags that commit with the version and opens a new unreleased section on main.
+1. **Prepare for a release** dates the changelog and sets the listener and plugin versions. It creates the annotated version tag and opens a new unreleased section on main. One atomic push updates main, creates the version tag, and deletes the preparation trigger.
+2. **Release** starts from the version tag. It checks the changelog, builds and tests the six Linux, macOS, and Windows archives, uploads them to a draft GitHub Release, and verifies their digests. It moves the `latest-release` Git tag to the verified commit and pushes `announce-X.Y.Z`.
+3. **Announce a release** publishes the draft on GitHub with the release notes and changelog entry. It saves the published notes on main as `.release-notes/X.Y.Z.md`, preserves notes added since tagging, and deletes the announcement trigger.
 
-CI builds and tests the tagged commit on Linux, macOS, and Windows for x64 and arm64. After all six builds pass, the workflow attaches the six archives to a draft GitHub Release, checks their SHA-256 digests, and publishes it. Each archive contains the Claude plugin, the listener executable, and the runtime libraries it needs. Linux and macOS archives also contain the Codex and Antigravity launchers.
+## Restart a stage
 
-## Recover a release
+For a preparation failure, inspect the failed run and rerun it after fixing the cause. If main moved before preparation, start with a trigger at the new tip and a fresh version. Once the version tag exists, restart from that tag.
 
-If the workflow fails, inspect the failed job in GitHub Actions. After you fix a temporary runner or service failure, rerun the failed jobs. You can also rerun the whole workflow. It reuses the version tag after it checks that the tag belongs to this release. A retry can replace assets in an incomplete draft.
+To start a fresh build from the same source, run:
 
-If main advances before the workflow prepares the release, check the new commits and their CI results. Start a release from the new tip of main with a fresh trigger tag and version. If the tagged code needs a fix, merge the fix and choose a new version.
+```sh
+gh workflow run release.yml --ref 0.1.2
+```
+
+The build replaces incomplete draft assets. After the announcement trigger exists, a repeat build leaves the verified assets in place. If the tagged source needs a code change before its assets are verified, merge the fix and start preparation with a new version. The pending notes carry forward. Once verified assets have an announcement trigger, finish that announcement before starting the next version.
+
+To retry publication or finish release-note rotation with the existing assets, run:
+
+```sh
+gh workflow run announce-a-release.yml --ref 0.1.2
+```
+
+Run these commands from a checkout with GitHub Actions access. Substitute the version you are releasing.
