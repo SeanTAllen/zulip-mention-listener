@@ -74,7 +74,18 @@ The plugin waits for enrollment, then registers for new messages. To listen agai
 
 ### Codex
 
-[Download](#download-a-listener-build) or [build](#build-the-listener) the listener. Configure the separate `zulip-enroll` helper for your Zulip service. The launcher uses Bash and `jq`. On Linux, install the `setsid` and `setpriv` commands from util-linux. On macOS, put Bash 5 or later and Python 3 on your path. Put the `websocat` executable for your processor on your path. [Download websocat 1.14.1](https://github.com/vi/websocat/releases/tag/v1.14.1)
+[Download](#download-a-listener-build) or [build](#build-the-listener) the listener. Configure the separate `zulip-enroll` helper for your Zulip service. On macOS, the launcher requires Bash 5 or later, Python 3, `jq`, and `websocat`. Check each command in the shell where you start Codex.
+
+```sh
+bash --version
+python3 --version
+jq --version
+websocat --version
+```
+
+Homebrew provides all four tools. Install the ones you need from `brew install bash python jq websocat`. The launcher finds Bash through `PATH`. If `bash --version` still shows macOS Bash 3.2, put Homebrew’s `bin` directory first on `PATH`.
+
+On Linux, install Bash, `jq`, and the `setsid` and `setpriv` commands from util-linux. Put the `websocat` executable for your processor on your path. [Download websocat 1.14.1](https://github.com/vi/websocat/releases/tag/v1.14.1)
 
 On macOS, put the native `codex` executable on your path. On Linux, download `codex-package-<architecture>-unknown-linux-musl.tar.gz` for your processor. Extract the archive and put its `bin` directory on your path. [Codex 0.171.0 release](https://github.com/openai/codex/releases/tag/rust-v0.171.0)
 
@@ -100,7 +111,7 @@ Closing the terminal stops the listener. If the launcher has already submitted a
 
 ### Antigravity CLI
 
-Use Antigravity CLI (`agy`) with its `agentapi` command. The Linux acceptance test uses version 1.5.21. [Download](#download-a-listener-build) or [build](#build-the-listener) the listener. Configure `zulip-enroll` for your Zulip service. On macOS, put Bash 5 or later and Python 3 on your path. On Linux, install Bash, GNU coreutils, and the `flock` and `setpriv` commands from util-linux. [Antigravity CLI installer](https://antigravity.google/cli)
+Use Antigravity CLI (`agy`) with its `agentapi` command. The Linux acceptance test uses version 1.5.21. [Download](#download-a-listener-build) or [build](#build-the-listener) the listener. Configure `zulip-enroll` for your Zulip service. On macOS, check that `bash --version` reports 5 or later and that `python3 --version` succeeds. Homebrew provides both with `brew install bash python`. On Linux, install Bash, GNU coreutils, and the `flock` and `setpriv` commands from util-linux. [Antigravity CLI installer](https://antigravity.google/cli)
 
 1. Start `agy` in the checkout where you want to work. Keep your usual approval settings.
 
