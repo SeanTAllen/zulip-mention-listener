@@ -147,6 +147,31 @@ class ExecutableContract(ScriptedZulip):
         self.assertGreaterEqual(attempts[1] - attempts[0], 1.9)
         self.assertEqual(self.notices, [f"Zulip mention: {self.site}/#narrow/id/631"])
 
+    def test_channel_wide_mention_flags(self):
+        self.server.feature_level = 371
+        wildcard = "stream_wildcard_mentioned"
+        events = [dict(message_event(i, 210 + i, GROUP), flags=flags) for i, flags in enumerate([
+            [wildcard], ["mentioned", wildcard], [wildcard, "mentioned"], [wildcard], [wildcard],
+            ["topic_wildcard_mentioned", "wildcard_mentioned"],
+        ])]
+        events[3]["message"]["sender_id"] = 21
+        events[4]["message"]["type"] = "private"
+        self.listen([(200, {"is_bot": True, "user_id": 21}),
+                     (200, {"queue_id": "q", "events": events}), (200, {"messages": []})])
+        self.assertEqual(self.notices, [f"Zulip mention: {self.site}/#narrow/id/{mid}"
+                                        for mid in (210, 211, 212)])
+        self.assertEqual([params["anchor"] for _, path, params, _ in self.server.seen
+                          if path.endswith("/messages")], ["215"])
+
+    def test_legacy_queue_requires_a_personal_mention(self):
+        flags = ["mentioned", "stream_wildcard_mentioned"]
+        events = [dict(message_event(1, 210, GROUP), flags=flags),
+                  dict(message_event(2, 211, PERSONAL), flags=flags)]
+        self.listen([(200, {"is_bot": True, "user_id": 21}),
+                     (200, {"queue_id": "q", "last_event_id": -1}),
+                     (200, {"events": events})])
+        self.assertEqual(self.notices, [f"Zulip mention: {self.site}/#narrow/id/211"])
+
     def test_topic_history_retry_and_delivery_order(self):
         self.server.feature_level = 371
         events = [message_event(i, 100 + i) for i in range(8)]

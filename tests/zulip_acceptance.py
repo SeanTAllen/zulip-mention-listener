@@ -59,7 +59,14 @@ def run(directory):
         expected["alpha"].append(dm["id"])
         a = mentions["alpha"]
         group = f"@*{GROUP}*"
-        for content in (group, "@**all**", a.replace("@**", "@_**"), f"> {users['alpha']['full_name']}",
+        for alias in ("all", "channel", "everyone"):
+            mid = send(f"@**{alias}**")
+            for name in names:
+                expected[name].append(mid)
+        owner_only = topic + "-channel"
+        realm.request("users/me/subscriptions", {"subscriptions": [{"name": owner_only}]})
+        realm.request("messages", {"type": "channel", "to": owner_only, "topic": topic, "content": "@**all**"})
+        for content in (group, "@**topic**", "@_**all**", "> @**channel**", "`@**everyone**`", a.replace("@**", "@_**"), f"> {users['alpha']['full_name']}",
                         f"`{a}`", f"> {a}\n\n{group}", a.replace("@**", "@_**") + " " + group):
             send(content)
         edited = send("message before edit")
@@ -80,10 +87,11 @@ def run(directory):
         post("alpha", mentions["alpha"])
         reply = post("bravo", "Reply from another bot")
         mention = post("owner", mentions["alpha"])
+        wildcard = post("owner", "@**channel** " + mentions["alpha"])
         barrier = send(" ".join(mentions.values()))
         for name, notices in (
-            ("alpha", [("topic reply", first_reply), ("topic reply", reply), ("mention", mention), ("mention", barrier)]),
-            ("bravo", [("topic reply", mention), ("mention", barrier)]),
+            ("alpha", [("topic reply", first_reply), ("topic reply", reply), ("mention", mention), ("mention", wildcard), ("mention", barrier)]),
+            ("bravo", [("topic reply", mention), ("mention", wildcard), ("mention", barrier)]),
         ):
             for kind, mid in notices:
                 expected_line = f"Zulip {kind}: https://{realm.host}/#narrow/id/{mid}"

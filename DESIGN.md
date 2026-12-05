@@ -1,6 +1,6 @@
 # How a mention reaches a session
 
-The executable starts in `cmd/`. The Pony code in `listener/` reads the profile, manages the Zulip queue, and checks each event for a personal mention or a topic reply. The C code in `native/` calls libcurl for HTTPS requests and passes HTML start and end tags from the libxml2 SAX parser to Pony. A separate thread in the C code detects when the monitor's output pipe closes during a blocking call.
+The executable starts in `cmd/`. The Pony code in `listener/` reads the profile, manages the Zulip queue, and checks each event for a mention or a topic reply. The C code in `native/` calls libcurl for HTTPS requests and passes HTML start and end tags from the libxml2 SAX parser to Pony. A separate thread in the C code detects when the monitor's output pipe closes during a blocking call.
 
 ## Session and profile
 
@@ -40,7 +40,7 @@ The listener fetches `GET /api/v1/users/me` to confirm the profile belongs to a 
 
 Zulip's mention flags also cover messages that should produce no personal notice. For a personal mention, the listener requires the `mentioned` flag and a rendered `span` with the `user-mention` class and the bot's exact `data-user-id`. It excludes silent mentions and descendants of `blockquote`, `pre`, and `code`. One matching span is enough. The listener constructs the link from the profile's site and the numeric message ID. It flushes one notice line to standard output.
 
-The listener skips messages from the bot itself. For each remaining channel message without a personal mention, it checks for an earlier post by the bot. It calls `GET /api/v1/messages` with the bot's numeric sender ID and the `with` filter for the new message ID. Zulip resolves that ID to its current conversation. The query requests one message before the new message ID and excludes the new message. A match produces one topic reply notice. The listener skips the notice if the message has been deleted or the bot has lost access. It retains the rest of the event batch while a lookup is pending.
+The listener skips messages from the bot itself. On Zulip 10.0 or later, a channel message with the recipient flag `stream_wildcard_mentioned` produces one mention notice. For each remaining channel message without a qualifying mention, it checks for an earlier post by the bot. It calls `GET /api/v1/messages` with the bot's numeric sender ID and the `with` filter for the new message ID. Zulip resolves that ID to its current conversation. The query requests one message before the new message ID and excludes the new message. A match produces one topic reply notice. The listener skips the notice if the message has been deleted or the bot has lost access. It retains the rest of the event batch while a lookup is pending.
 
 Claude Code consumes each notice as a monitor event. An idle session can start a turn. If a turn is active, Claude queues the event until the turn ends. In the acceptance test, a local model echoes the link from the event. The test checks both sessions' transcripts to confirm which session processed the link and when. In a separate hosted-model run, Claude Code 2.1.333 replied with the exact link without a tool call.
 
