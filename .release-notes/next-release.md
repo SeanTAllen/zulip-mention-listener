@@ -10,3 +10,7 @@ When you use `/resume` inside Claude Code, the listener switches to the bot for 
 
 Follow a topic with your session bot to receive new messages before the bot posts there. Unfollow to stop those replies. If the bot has already posted in the topic, it continues to receive replies. A message that also mentions the bot produces one mention notice. Topic replies require Zulip 10.0 or later.
 
+## Include the Codex and Antigravity launchers in Windows releases
+
+The Windows x64 and arm64 archives include the Claude plugin, the Codex launcher, and the Antigravity daemon. Load the included PowerShell script from your profile to use your usual interactive commands.
+
