@@ -33,7 +33,7 @@ struct pipe_local_information {
   ULONG state, end;
 };
 
-enum { FilePipeLocalInformationClass = 24, PipeDisconnected = 1, PipeClosing = 4 };
+enum { FilePipeLocalInformationClass = 24, PipeDisconnected = 1, PipeConnected = 3, PipeClosing = 4 };
 
 static int pipe_connected(HANDLE handle)
 {
@@ -45,6 +45,19 @@ static int pipe_connected(HANDLE handle)
       status == STATUS_PIPE_BROKEN) return 0;
   if (status < 0) return -1;
   return pipe.state != PipeDisconnected && pipe.state != PipeClosing;
+}
+
+int zml_pipe_has_room(size_t size)
+{
+  HANDLE handle = GetStdHandle(STD_OUTPUT_HANDLE);
+  if (GetFileType(handle) != FILE_TYPE_PIPE) return 1;
+  IO_STATUS_BLOCK result;
+  struct pipe_local_information pipe;
+  NTSTATUS status = NtQueryInformationFile(handle, &result, &pipe,
+    sizeof(pipe), (FILE_INFORMATION_CLASS)FilePipeLocalInformationClass);
+  if (status < 0 || pipe.state != PipeConnected) return 1;
+  if (pipe.outbound_quota && size > pipe.outbound_quota) return -1;
+  return pipe.write_available >= size;
 }
 
 static unsigned __stdcall watch_stdout(void *handle)
