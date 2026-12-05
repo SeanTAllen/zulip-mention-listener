@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 version=$(cat VERSION)
+[[ $(git show origin/main:VERSION) == "$version" ]] || {
+  echo "A newer release has entered preparation." >&2
+  exit 1
+}
 assets=()
 for target in linux-{x64,arm64}-musl macos-{x64,arm64} windows-{x64,arm64}; do
   ext=tar.gz

@@ -30,7 +30,7 @@ To start a fresh build from the same source, run:
 gh workflow run release.yml --ref 0.1.2
 ```
 
-The build replaces incomplete draft assets. After the announcement trigger exists, a repeat build leaves the verified assets in place. If the tagged source needs a code change, merge the fix and choose a new version.
+The build replaces incomplete draft assets. After the announcement trigger exists, a repeat build leaves the verified assets in place. If the tagged source needs a code change before its assets are verified, merge the fix and start preparation with a new version. The pending notes carry forward. Once verified assets have an announcement trigger, finish that announcement before starting the next version.
 
 To retry publication or finish release-note rotation with the existing assets, run:
 

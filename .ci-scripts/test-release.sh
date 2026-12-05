@@ -56,6 +56,20 @@ fresh_checkout() {
   cd "$work/$1"
   git checkout -q --detach 0.1.0
 }
+# Rehearse replacing an unbuildable version on an independent remote.
+git clone -q --bare "$work/origin" "$work/superseded.git"
+git clone -q -b main "$work/superseded.git" "$work/replacement"
+(
+  cd "$work/replacement"
+  export GITHUB_REF_NAME=release-0.1.1
+  git tag "$GITHUB_REF_NAME"
+  git push origin "refs/tags/$GITHUB_REF_NAME"
+  bash "$scripts/prepare-release.sh"
+  test "$(git show 0.1.1:.release-notes/next-release.md)" = 'First release.'
+  git checkout -q --detach 0.1.0
+  if bash "$scripts/upload-release.sh" 2>"$work/error"; then exit 1; fi
+  grep -F 'A newer release' "$work/error"
+)
 mkdir "$work/assets"
 export GITHUB_REF=refs/tags/0.1.0
 export store="$work/assets"

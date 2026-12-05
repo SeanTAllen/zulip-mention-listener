@@ -23,7 +23,7 @@ jobs:
     with:
       source: ${{ github.sha }}
   upload:
-    concurrency: release-assets-${{ github.sha }}
+    concurrency: release-state
     needs: build
     runs-on: ubuntu-latest
     permissions:

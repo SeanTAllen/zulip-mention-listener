@@ -23,7 +23,9 @@ else
   [[ $(git rev-parse "$trigger_ref^{commit}") == "$trigger" ]] || fail "Release trigger moved."
   trigger_oid=$(git rev-parse "$trigger_ref")
   previous=$(cat VERSION)
-  [[ $previous == 0.0.0 || -f .release-notes/$previous.md ]] || fail "Finish announcing $previous first."
+  if git show-ref --verify --quiet "refs/tags/announce-$previous"; then
+    fail "Finish announcing $previous first."
+  fi
   plugin=$(jq -er .version .claude-plugin/plugin.json)
   [[ $version != "$previous" && $(printf '%s\n' "$previous" "$plugin" "$version" | sort -V | tail -1) == "$version" ]] ||
     fail "Choose a version above $previous and at least $plugin."

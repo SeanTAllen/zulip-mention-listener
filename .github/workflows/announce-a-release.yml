@@ -10,7 +10,7 @@ concurrency: release-announcement
 
 jobs:
   announce:
-    concurrency: release-assets-${{ github.sha }}
+    concurrency: release-state
     if: github.event.deleted != true
     runs-on: ubuntu-latest
     steps:
