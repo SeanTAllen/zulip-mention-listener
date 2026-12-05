@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file. This projec
 
 - Deliver channel-wide Zulip mentions ([PR #18](https://github.com/SeanTAllen/zulip-mention-listener/pull/18))
 - Deliver replies from followed Zulip topics ([PR #23](https://github.com/SeanTAllen/zulip-mention-listener/pull/23))
+- Include the Codex and Antigravity launchers in Windows releases ([PR #24](https://github.com/SeanTAllen/zulip-mention-listener/pull/24))
 
 ### Changed
 
