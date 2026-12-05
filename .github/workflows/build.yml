@@ -1,7 +1,5 @@
 name: Build listener
 on:
-  push:
-    branches: [main]
   pull_request:
   schedule:
     - cron: '37 8 * * *'
