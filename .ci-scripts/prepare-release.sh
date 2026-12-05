@@ -7,6 +7,9 @@ version=${GITHUB_REF_NAME#release-}
 number='(0|[1-9][0-9]*)'
 [[ $GITHUB_REF_NAME == release-* && $version =~ ^$number\.$number\.$number$ ]] || fail "Expected release-X.Y.Z. Got $GITHUB_REF_NAME."
 trigger=$(git rev-parse 'HEAD^{commit}')
+trigger_ref="refs/tags/$GITHUB_REF_NAME"
+[[ $(git rev-parse "$trigger_ref^{commit}") == "$trigger" ]] || fail "Release trigger moved."
+trigger_oid=$(git rev-parse "$trigger_ref")
 tag="refs/tags/$version"
 
 if git show-ref --verify --quiet "$tag"; then
@@ -48,3 +51,4 @@ else
 fi
 
 echo "source=$release" >> "$GITHUB_OUTPUT"
+echo "trigger_oid=$trigger_oid" >> "$GITHUB_OUTPUT"

@@ -36,6 +36,8 @@ export GITHUB_OUTPUT="$work/output"
 export GITHUB_REF_NAME=release-0.0.1
 if bash "$scripts/prepare-release.sh"; then exit 1; fi
 export GITHUB_REF_NAME=release-0.1.0
+git tag -a "$GITHUB_REF_NAME" -m Trigger
+git push origin "refs/tags/$GITHUB_REF_NAME"
 git checkout -q --detach "$trigger"
 bash "$scripts/prepare-release.sh"
 test "$(git show 0.1.0:VERSION)" = 0.1.0
@@ -43,7 +45,10 @@ test "$(git show 0.1.0:.release-notes/0.1.0.md)" = 'First release.'
 git show origin/main:CHANGELOG.md | grep -F '## [unreleased] - unreleased'
 git checkout -q --detach "$trigger"
 bash "$scripts/prepare-release.sh"
-test "$(sort -u "$GITHUB_OUTPUT")" = "source=$(git rev-parse '0.1.0^{commit}')"
+grep -Fx "source=$(git rev-parse '0.1.0^{commit}')" "$GITHUB_OUTPUT"
+export TRIGGER_OID
+TRIGGER_OID=$(git rev-parse "$GITHUB_REF_NAME")
+grep -Fx "trigger_oid=$TRIGGER_OID" "$GITHUB_OUTPUT"
 
 git checkout -q --detach 0.1.0
 mkdir downloads "$work/assets"
@@ -86,3 +91,13 @@ for scenario in interrupted corrupt complete; do
     test "$(cat "$store/state")" = true
   fi
 done
+
+ref="refs/tags/$GITHUB_REF_NAME"
+git push --force origin "HEAD:$ref"
+if bash "$scripts/remove-release-trigger.sh"; then exit 1; fi
+git ls-remote --exit-code origin "$ref"
+git push --force origin "$ref:$ref"
+bash "$scripts/remove-release-trigger.sh"
+bash "$scripts/remove-release-trigger.sh"
+test -z "$(git ls-remote origin "$ref")"
+git ls-remote --exit-code origin refs/tags/0.1.0

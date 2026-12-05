@@ -10,11 +10,13 @@ permissions:
 
 jobs:
   prepare:
+    if: github.event.deleted == false
     runs-on: ubuntu-latest
     permissions:
       contents: write
     outputs:
       source: ${{ steps.prepare.outputs.source }}
+      trigger_oid: ${{ steps.prepare.outputs.trigger_oid }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -46,3 +48,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash .ci-scripts/publish-release.sh
+      - name: Remove the published release trigger
+        env:
+          TRIGGER_OID: ${{ needs.prepare.outputs.trigger_oid }}
+        run: bash .ci-scripts/remove-release-trigger.sh
