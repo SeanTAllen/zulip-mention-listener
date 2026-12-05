@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. This projec
 
 ### Fixed
 
+- Restore Zulip delivery after switching Claude conversations ([PR #22](https://github.com/SeanTAllen/zulip-mention-listener/pull/22))
 
 ### Added
 
