@@ -4,7 +4,7 @@ The listener delivers a link when someone mentions your session’s bot in Zulip
 
 ## Download a listener build
 
-For releases after 0.1.0, download the platform asset for your operating system and processor (x64 or arm64) from [GitHub Releases](https://github.com/SeanTAllen/zulip-mention-listener/releases). Extract the whole archive into a directory of your choice. It creates a `zulip-mention-listener` directory with the Claude plugin and a `bin` directory. The Linux archive also includes the Codex and Antigravity launchers. For macOS, use a release after 0.1.1 to get both launchers. On Windows, keep the DLLs beside `bin/zulip-mention-listener.exe`.
+For releases after 0.1.0, download the platform asset for your operating system and processor (x64 or arm64) from [GitHub Releases](https://github.com/SeanTAllen/zulip-mention-listener/releases). Extract the whole archive into a directory of your choice. It creates a `zulip-mention-listener` directory with the Claude plugin and a `bin` directory. The Linux archive also includes the Codex and Antigravity launchers. For macOS, use a release after 0.1.1 to get both launchers. Windows releases starting with 0.2.0 include both launchers. Keep the extracted directory together.
 
 For example, on x64 Linux or WSL, run these commands in the directory where you downloaded the archive. Replace `X.Y.Z` with the release version.
 
@@ -47,6 +47,26 @@ The plugin runs the compiled executable at `bin/zulip-mention-listener`.
 Topic replies require Zulip 10.0 or later. Subscribe the bot to each channel where it needs to receive replies. You can add the bot from the channel’s Subscribers tab.
 
 Follow a topic with the session bot to receive ordinary replies before the bot posts. Unfollowing stops those replies unless the bot has already posted in the topic. The listener checks the current follow preference when it processes the message. An ordinary reply arrives as `Zulip topic reply: <message link>`. The sender can be a person or another bot. A qualifying mention arrives once as `Zulip mention: <message link>`. The listener skips the bot’s own messages. Participation carries over when you resume the session with the same bot.
+
+### Windows setup
+
+Extract the Windows release for your processor. Put Python 3.10 or later and your installed agent executables (`claude.exe`, `codex.exe`, or `agy.exe`) on your path. Use the native Codex executable with app-server support. Configure the Zulip enrollment helper for your account. The Antigravity daemon uses the helper at `$HOME/.agents/skills/zulip/zulip-enroll.py`. The release includes the WebSocket client for Codex.
+
+To use your usual interactive commands, add this line to your PowerShell profile (`$PROFILE`). Replace the example path with the path to the extracted plugin. Open a new terminal after saving the profile.
+
+```powershell
+. 'C:\tools\zulip-mention-listener\bin\zulip-listener.ps1'
+```
+
+Start Claude with `claude`. Start Codex with `codex`, or run `codex resume UUID` to resume an enrolled thread. Ask the agent to enroll its session with the shared Zulip skill. To read the thread ID in PowerShell, ask Codex to run `$env:CODEX_THREAD_ID`.
+
+Start Antigravity with `agy`. Ask it to use the shared Zulip skill. The PowerShell profile puts the installed daemon on your path. To start it directly, ask Antigravity to run the following PowerShell command with `run_command`, `IsDaemon` set to `true`, and `WaitMsBeforeAsync` set to `500`.
+
+```powershell
+zulip-agy.exe "Compiler review"
+```
+
+You can also start `bin/zulip-codex.exe` and `bin/zulip-agy.exe` by absolute path without loading the profile.
 
 ### Claude Code
 
