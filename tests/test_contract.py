@@ -161,7 +161,10 @@ class ExecutableContract(ScriptedZulip):
                 reader = threading.Thread(target=read_output, daemon=True)
                 reader.start()
                 reader.join(8)
-                self.assertFalse(reader.is_alive(), lines)
+                if reader.is_alive() or process.poll() is not None:
+                    process.kill()
+                    process.wait()
+                    self.fail(f"Missing terminal notice: {lines}, {process.stderr.read()!r}")
                 self.assertEqual([s.strip() for s in lines if s.startswith("Zulip mention:")],
                                  [f"Zulip mention: {self.site}/#narrow/id/902"])
             finally:

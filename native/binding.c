@@ -186,7 +186,7 @@ int zml_binding_stale(const char *name)
 void zml_write_line(int diagnostic, const char *text);
 
 #ifdef _WIN32
-int zml_pipe_has_room(size_t size);
+int zml_pipe_try_write(const char *line, DWORD size);
 #endif
 
 int zml_bind_notice(const char *text)
@@ -195,20 +195,25 @@ int zml_bind_notice(const char *text)
   /* Each monitor has one stdout writer. Wait outside the binding lock for
      space for an entire notice so a stalled reader cannot stall a switch. */
   size_t length = strlen(text);
-#ifndef _WIN32
+#ifdef _WIN32
+  if (length > MAXDWORD - 2) exit(1);
+  char *line = malloc(length + 2);
+  if (!line) exit(1);
+  memcpy(line, text, length);
+  memcpy(line + length, "\r\n", 2);
+#else
   int flags = fcntl(STDOUT_FILENO, F_GETFL);
   if (flags < 0 || fcntl(STDOUT_FILENO, F_SETFL, flags | O_NONBLOCK) < 0)
     exit(1);
 #endif
   for (;;) {
-    if (!lock_binding()) return 1;
+    if (!lock_binding()) break;
     if (!load() || !seen[0] || strcmp(current, seen) != 0) {
       unlock_binding();
-      return 1;
+      break;
     }
 #ifdef _WIN32
-    int ready = zml_pipe_has_room(length + 2);
-    if (ready > 0) zml_write_line(0, text);
+    int ready = zml_pipe_try_write(line, (DWORD)length + 2);
 #else
     struct iovec line[] = {{(void *)text, length}, {(void *)"\n", 1}};
     ssize_t n;
@@ -222,7 +227,7 @@ int zml_bind_notice(const char *text)
       fputs("Zulip mention listener stopped. Cannot write a complete notice.\n", stderr);
       exit(1);
     }
-    if (ready != 0) return 1;
+    if (ready != 0) break;
 #ifdef _WIN32
     Sleep(20);
 #else
@@ -230,6 +235,10 @@ int zml_bind_notice(const char *text)
     nanosleep(&delay, NULL);
 #endif
   }
+#ifdef _WIN32
+  free(line);
+#endif
+  return 1;
 }
 
 int zml_bound(void) { return binding >= 0; }

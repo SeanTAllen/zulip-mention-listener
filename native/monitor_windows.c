@@ -47,17 +47,17 @@ static int pipe_connected(HANDLE handle)
   return pipe.state != PipeDisconnected && pipe.state != PipeClosing;
 }
 
-int zml_pipe_has_room(size_t size)
+int zml_pipe_try_write(const char *line, DWORD size)
 {
   HANDLE handle = GetStdHandle(STD_OUTPUT_HANDLE);
-  if (GetFileType(handle) != FILE_TYPE_PIPE) return 1;
-  IO_STATUS_BLOCK result;
-  struct pipe_local_information pipe;
-  NTSTATUS status = NtQueryInformationFile(handle, &result, &pipe,
-    sizeof(pipe), (FILE_INFORMATION_CLASS)FilePipeLocalInformationClass);
-  if (status < 0 || pipe.state != PipeConnected) return 1;
-  if (pipe.outbound_quota && size > pipe.outbound_quota) return -1;
-  return pipe.write_available >= size;
+  DWORD mode = PIPE_NOWAIT;
+  if (!SetNamedPipeHandleState(handle, &mode, NULL, NULL)) return -1;
+  DWORD written;
+  if (WriteFile(handle, line, size, &written, NULL))
+    return written == size ? 1 : (written == 0 ? 0 : -1);
+  DWORD error = GetLastError();
+  if (error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED) _exit(0);
+  return error == ERROR_NO_DATA ? 0 : -1;
 }
 
 static unsigned __stdcall watch_stdout(void *handle)
