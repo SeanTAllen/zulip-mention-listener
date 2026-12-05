@@ -344,8 +344,12 @@ primitive _Notice
         try event("flags")? as JSONArray
         else return _Failure("Zulip returned invalid message flags.") end
       var mentioned = false
+      var channel_mention = false
       for flag in flags.values() do
-        if _TextIs(flag, "mentioned") then mentioned = true; break end
+        if _TextIs(flag, "mentioned") then mentioned = true end
+        if _TextIs(flag, "stream_wildcard_mentioned") then
+          channel_mention = true
+        end
       end
       if not (mentioned or topics) then return None end
       let message = event("message")? as JSONObject
@@ -356,6 +360,10 @@ primitive _Notice
       let mid =
         try _Number(message("id")?, 1)?
         else return _Number.failure() end
+      if topics and channel_mention and _TextIs(message("type")?, "stream")
+      then
+        return "Zulip mention: " + site + "/#narrow/id/" + mid.string()
+      end
       if mentioned then
         if not _TextIs(message("content_type")?, "text/html") then
           return _Failure("Zulip returned an unrendered message.")

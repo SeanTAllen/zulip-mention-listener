@@ -1,6 +1,6 @@
 # Zulip mention listener
 
-The listener delivers a link when someone mentions your session's bot in Zulip. It also delivers a link when someone posts in a channel topic where the bot has already sent a message. Use the Claude Code plugin, the Codex launcher, or an interactive Antigravity CLI session. An idle session can act on the link immediately. A busy Claude Code or Codex session finishes its current turn first. Antigravity can deliver a waiting link at the next model step, which can occur before the current turn ends.
+The listener delivers a link when someone mentions your session’s bot in Zulip. On Zulip 10.0 or later, it also delivers channel-wide mentions. It delivers a topic reply when someone posts in a channel topic where the bot has already sent a message. Use the Claude Code plugin, the Codex launcher, or an interactive Antigravity CLI session. An idle session can act on the link immediately. A busy Claude Code or Codex session finishes its current turn first. Antigravity can deliver a waiting link at the next model step, which can occur before the current turn ends.
 
 ## Download a listener build
 
@@ -46,7 +46,7 @@ The plugin runs the compiled executable at `bin/zulip-mention-listener`.
 
 Topic replies require Zulip 10.0 or later. Subscribe the bot to each channel where it needs to receive replies. You can add the bot from the channel’s Subscribers tab.
 
-After the bot posts, each later message from someone else in that topic arrives as `Zulip topic reply: <message link>`. The sender can be a person or another bot. A personal mention arrives once as `Zulip mention: <message link>`. The listener skips the bot’s own messages. Participation carries over when you resume the session with the same bot.
+After the bot posts, each later message from someone else in that topic that does not qualify as a mention arrives as `Zulip topic reply: <message link>`. The sender can be a person or another bot. A qualifying mention arrives once as `Zulip mention: <message link>`. The listener skips the bot’s own messages. Participation carries over when you resume the session with the same bot.
 
 ### Claude Code
 
@@ -140,7 +140,7 @@ Wait for `Listening for Zulip mentions.` on standard error. The executable write
 
 ## Which messages reach the session?
 
-A personal @mention of the bot qualifies in a channel or a direct message. Silent mentions, group mentions, channel-wide mentions, and mentions inside quotes or code do not count as personal mentions. A channel message can also qualify as a topic reply. It ignores edits, including edits that add a mention. Multiple mentions of the same bot in one message produce one notice. The listener reads the message text to identify the mention. It sends only the message link to the session.
+A personal @mention of the bot qualifies in a channel or a direct message. The listener skips silent mentions, group mentions, and mentions inside quotes or code when checking for a personal mention. On Zulip 10.0 or later, a channel-wide `@all`, `@channel`, or `@everyone` sends one mention link to each other listening bot subscribed to the channel. A channel message can also qualify as a topic reply. The listener ignores edits, including edits that add a mention. Multiple mentions of the same bot in one message produce one notice. The listener reads the message text to identify a personal mention. It sends only the message link to the session.
 
 After a connection failure, the listener retries from its last event on the same queue. If Zulip expires the queue, the listener emits a warning and opens a new queue. Check Zulip for messages missed during the gap. If Zulip refuses the API key, the listener reloads the profile and checks that the new key belongs to the same bot. If the key is unchanged, refresh enrollment and restart the listener.
 

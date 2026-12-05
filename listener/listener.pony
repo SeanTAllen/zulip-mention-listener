@@ -36,7 +36,7 @@ primitive Listener
           if sep < token.size().isize() then error end
           _Output.notice(
             usage +
-            "\n\nListen for personal Zulip mentions and topic replies.\n" +
+            "\n\nListen for Zulip mentions and topic replies.\n" +
             "  --profile PATH     Read the private zuliprc at PATH.\n" +
             "  --claude           Run as a Claude Code plugin monitor.\n" +
             "  --codex THREAD_ID  Print notices for the Codex launcher " +
