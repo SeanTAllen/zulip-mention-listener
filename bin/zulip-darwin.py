@@ -1,5 +1,6 @@
 """Process ownership and locking for the macOS launchers."""
 
+from contextlib import closing
 import fcntl
 import os
 import select
@@ -11,7 +12,7 @@ import time
 
 def supervise(owner, timeout, command):
     signals = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGCHLD)
-    with select.kqueue() as queue:
+    with closing(select.kqueue()) as queue:
         changes = []
         for sig in signals:
             changes.append(select.kevent(sig, filter=select.KQ_FILTER_SIGNAL,
