@@ -34,7 +34,9 @@ git push -q -u origin main
 trigger=$(git rev-parse HEAD)
 export GITHUB_OUTPUT="$work/output"
 export GITHUB_REF_NAME=release-0.0.1
-if bash "$scripts/prepare-release.sh"; then exit 1; fi
+git tag "$GITHUB_REF_NAME"
+if bash "$scripts/prepare-release.sh" 2>"$work/error"; then exit 1; fi
+grep -F 'Choose a version above' "$work/error"
 export GITHUB_REF_NAME=release-0.1.0
 git tag -a "$GITHUB_REF_NAME" -m Trigger
 git push origin "refs/tags/$GITHUB_REF_NAME"
@@ -44,6 +46,7 @@ test "$(git show 0.1.0:VERSION)" = 0.1.0
 test "$(git show 0.1.0:.release-notes/0.1.0.md)" = 'First release.'
 git show origin/main:CHANGELOG.md | grep -F '## [unreleased] - unreleased'
 git checkout -q --detach "$trigger"
+: > "$GITHUB_OUTPUT"
 bash "$scripts/prepare-release.sh"
 grep -Fx "source=$(git rev-parse '0.1.0^{commit}')" "$GITHUB_OUTPUT"
 export TRIGGER_OID
