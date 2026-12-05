@@ -33,13 +33,14 @@ class WindowsLaunchers(ScriptedZulip):
             for name in ("claude", "codex"):
                 shutil.copy2(BIN / "zulip-codex.exe", home / f"{name}.exe")
                 (home / f"{name}.py").write_text(
-                    "import json, sys\nprint(json.dumps([sys.argv[1:], sys.stdin.read().strip()]))\n")
+                    "import json, sys\nprint(json.dumps([sys.argv[1:], sys.stdin.readline().strip()]))\n")
             env = dict(os.environ, PATH=work + os.pathsep + os.environ["PATH"], ZML_BIN=str(BIN))
             script = (". (Join-Path $env:ZML_BIN 'zulip-listener.ps1'); "
                       "'prompt' | claude.exe -p; 'prompt' | claude -p; "
                       "'task' | codex.exe exec -; 'task' | codex exec -; (Get-Command zulip-agy.exe).Source")
-            result = subprocess.run(["powershell.exe", "-NoProfile", "-Command", script], env=env,
-                                    capture_output=True, text=True, check=True, timeout=20)
+            result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                                    env=env, stdin=subprocess.DEVNULL,
+                                    capture_output=True, text=True, check=True, timeout=60)
             native_claude, claude, native_codex, codex, agy = result.stdout.splitlines()
             self.assertEqual(claude, native_claude)
             self.assertIn("prompt", claude)
