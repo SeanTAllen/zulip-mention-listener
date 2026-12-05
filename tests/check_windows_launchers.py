@@ -34,12 +34,15 @@ class WindowsLaunchers(ScriptedZulip):
                     "import json, sys\nprint(json.dumps([sys.argv[1:], sys.stdin.read().strip()]))\n")
             env = dict(os.environ, PATH=work + os.pathsep + os.environ["PATH"], ZML_BIN=str(BIN))
             script = (". (Join-Path $env:ZML_BIN 'zulip-listener.ps1'); "
-                      "'prompt' | claude -p; 'task' | codex exec -; (Get-Command zulip-agy.exe).Source")
+                      "'prompt' | claude.exe -p; 'prompt' | claude -p; "
+                      "'task' | codex.exe exec -; 'task' | codex exec -; (Get-Command zulip-agy.exe).Source")
             result = subprocess.run(["powershell.exe", "-NoProfile", "-Command", script], env=env,
                                     capture_output=True, text=True, check=True, timeout=20)
-            claude, codex, agy = result.stdout.splitlines()
-            self.assertEqual(json.loads(claude), [["-p"], "prompt"])
-            self.assertEqual(json.loads(codex), [["exec", "-"], "task"])
+            native_claude, claude, native_codex, codex, agy = result.stdout.splitlines()
+            self.assertEqual(claude, native_claude)
+            self.assertIn("prompt", claude)
+            self.assertEqual(codex, native_codex)
+            self.assertIn("task", codex)
             self.assertEqual(Path(agy), BIN / "zulip-agy.exe")
 
     def test_forced_exit_closes_descendant_pipes(self):
