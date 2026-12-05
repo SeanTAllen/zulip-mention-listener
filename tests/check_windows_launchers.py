@@ -45,7 +45,7 @@ class WindowsLaunchers(ScriptedZulip):
             self.assertIn("prompt", claude)
             self.assertEqual(codex, native_codex)
             self.assertIn("task", codex)
-            self.assertEqual(Path(agy), BIN / "zulip-agy.exe")
+            self.assertTrue(Path(agy).samefile(BIN / "zulip-agy.exe"))
 
     def test_forced_exit_closes_descendant_pipes(self):
         with tempfile.TemporaryDirectory() as work:
