@@ -28,6 +28,8 @@ ponyc @flags -o build -b listener-tests listener
 $env:PATH = "$deps/bin;$env:PATH"
 & ./build/listener-tests.exe
 ponyc @flags -o build/package -b zulip-mention-listener cmd
+cl /nologo /W4 /WX /O2 /MT windows/launcher.c /Fobuild/launcher.obj /Febuild/package/zulip-codex.exe
+Copy-Item build/package/zulip-codex.exe build/package/zulip-agy.exe
 Copy-Item "$deps/bin/*.dll" build/package/
 $machine = if ($Architecture -eq 'arm64') { 'AA64' } else { '8664' }
 if (!(dumpbin /headers build/package/zulip-mention-listener.exe | Select-String "^\s*$machine machine")) {
