@@ -22,6 +22,7 @@ OTHER = "8b6bab82-ffa5-4006-88f4-ebf3c8671daa"
 
 
 def fake_program():
+    signal.alarm(90)
     program = Path(sys.argv[0]).name
     args = sys.argv[1:]
 
@@ -79,6 +80,7 @@ def fake_program():
         signal.pause()
     elif args[0] == "app-server":
         if Path("spawn-grandchild").exists() and os.fork() == 0:
+            signal.alarm(90)
             signal.signal(signal.SIGTERM, signal.SIG_IGN)
             record_process("grandchild")
             signal.pause()
@@ -265,8 +267,16 @@ class CodexLauncher(unittest.TestCase):
         self.assertEqual(tui["pid"], self.child.pid)
         self.assertEqual(self.await_file("listener")["args"], ["--codex", THREAD])
         self.assert_request(1, "Zulip mention: https://realm.example/#narrow/id/9")
-        self.child.kill()
+        os.killpg(self.child.pid, signal.SIGKILL)
         self.child.wait(timeout=5)
+        self.assert_shutdown()
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires Darwin supervisor")
+    def test_killed_worker_stops_private_server(self):
+        self.launch(events=[started()], flags=["spawn-grandchild"])
+        self.await_file("listener")
+        self.await_file("grandchild")
+        os.kill(self.record("server")["group"], signal.SIGKILL)
         self.assert_shutdown()
 
     def test_resume_requires_loaded_status_for_requested_thread(self):

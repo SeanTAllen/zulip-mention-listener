@@ -25,7 +25,7 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'trap "" TERM HUP INT; exit 0' TERM HUP INT
-directory=$(mktemp -d /tmp/zulip-codex.XXXXXXXX)
+directory=${3:-$(mktemp -d /tmp/zulip-codex.XXXXXXXX)}
 socket=$directory/server.sock
 endpoint=unix://$socket
 

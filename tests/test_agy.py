@@ -7,6 +7,7 @@ import sys
 import tempfile
 import threading
 import time
+import unittest
 
 from process_status import process_running
 from scripted_zulip import EXECUTABLE, ScriptedZulip, message_event
@@ -208,6 +209,30 @@ class AntigravityAdapter(ScriptedZulip):
         self.assertIn("delivery", err)
         self.assertNotIn("sender-private-diagnostic", err)
         self.assertEqual(self.calls("agentapi"), [self.notice(101)])
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires kqueue")
+    def test_darwin_helper_propagates_exit_with_stderr_closed(self):
+        helper = ADAPTER.with_name("zulip-darwin.py")
+        result = subprocess.run(["/bin/sh", "-c", 'exec 2>&-; exec "$@"', "sh",
+                                 sys.executable, helper, "run", str(os.getpid()), "0",
+                                 "/bin/sh", "-c", "sleep 0.2; exit 23"], timeout=5)
+        self.assertEqual(result.returncode, 23)
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires kqueue")
+    def test_darwin_timeout_kills_unresponsive_sender(self):
+        helper = ADAPTER.with_name("zulip-darwin.py")
+        sender = ("import os, signal; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+                  "print(os.getpid(), flush=True); signal.pause()")
+        with subprocess.Popen([sys.executable, helper, "run", str(os.getpid()), "1",
+                               sys.executable, "-c", sender], stdout=subprocess.PIPE, text=True) as child:
+            try:
+                output, _ = child.communicate(timeout=8)
+            finally:
+                if child.poll() is None:
+                    child.terminate()
+                    child.wait(timeout=6)
+        self.assertNotEqual(child.returncode, 0)
+        self.assertFalse(process_running(int(output)))
 
     def test_killed_adapter_stops_a_blocked_sender(self):
         self.server.actions = [(200, {"is_bot": True, "user_id": 21}), self.register("q"),

@@ -7,11 +7,13 @@ import select
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 
-def supervise(owner, timeout, command):
-    signals = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGCHLD)
+def supervise(owner, timeout, command, codex=False):
+    os.setsid()
+    signals = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
     with closing(select.kqueue()) as queue:
         changes = []
         for sig in signals:
@@ -29,30 +31,42 @@ def supervise(owner, timeout, command):
             return 1
 
         child = subprocess.Popen(command, start_new_session=True)
-        # Only the child owns the command's pipes. A waiting supervisor must
-        # not keep enrollment output or the startup handshake open.
-        for fd in (0, 1, 2):
-            os.close(fd)
-        deadline = time.monotonic() + timeout if timeout else None
-        while True:
-            remaining = None if deadline is None else max(0, deadline - time.monotonic())
-            events = queue.control(None, len(changes), remaining)
-            if not events or any(event.filter == select.KQ_FILTER_PROC or event.ident != signal.SIGCHLD
-                                 for event in events):
-                break
-            status = child.poll()
-            if status is not None:
+        try:
+            # Only the child owns the command's pipes. A waiting supervisor must
+            # not keep enrollment output or the startup handshake open.
+            for fd in (0, 1, 2):
+                if fd != queue.fileno():
+                    os.closerange(fd, fd + 1)
+            deadline = time.monotonic() + timeout if timeout else None
+            exited = select.kevent(child.pid, filter=select.KQ_FILTER_PROC,
+                                   flags=select.KQ_EV_ADD, fflags=select.KQ_NOTE_EXIT)
+            try:
+                queue.control([exited], 0, 0)
+            except ProcessLookupError:
+                events = [exited]
+            else:
+                remaining = None if deadline is None else max(0, deadline - time.monotonic())
+                events = queue.control(None, len(changes) + 1, remaining)
+            if any(event.filter == select.KQ_FILTER_PROC and event.ident == child.pid for event in events):
+                if codex:
+                    # A killed worker cannot run its trap to stop the private server.
+                    try:
+                        os.killpg(child.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                status = child.wait()
                 return status if status >= 0 else 128 - status
-
-    # Keep the group leader unreaped until the final signal. Its PID then
-    # stays reserved even if a grandchild ignores TERM.
-    try:
-        os.killpg(child.pid, signal.SIGTERM)
-        time.sleep(2.5)
-        os.killpg(child.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
-    child.wait()
+        finally:
+            if child.returncode is None:
+                # Keep the group leader unreaped until the final signal. Its PID then
+                # stays reserved even if a grandchild ignores TERM.
+                try:
+                    os.killpg(child.pid, signal.SIGTERM)
+                    time.sleep(2.5)
+                    os.killpg(child.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                child.wait()
     return 1
 
 
@@ -67,7 +81,8 @@ def main():
     owner = int(args.pop(0))
     if mode == "codex":
         worker, thread = args
-        return supervise(owner, 0, [worker, str(os.getpid()), thread])
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="zulip-codex.") as directory:
+            return supervise(owner, 0, [worker, str(os.getpid()), thread, directory], codex=True)
     timeout = int(args.pop(0))
     return supervise(owner, timeout, args)
 

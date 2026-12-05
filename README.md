@@ -148,7 +148,7 @@ After a connection failure, the listener retries from its last event on the same
 
 Follow the build steps above. Install Python 3.10 or later and the `openssl` command for the test fixtures. Run each test target from the plugin checkout. The tests use local credentials and a local model endpoint. You do not need a production Zulip profile or a model API token.
 
-`make test` also requires Bash, GNU coreutils, `jq`, and the util-linux commands `flock`, `setsid`, and `setpriv`. The launcher tests supply their own `codex` and `websocat` commands. ShellCheck is optional.
+The launcher tests require Bash and `jq`. Use Bash 5 or later on macOS. On Linux, also install GNU coreutils and the util-linux commands `flock`, `setsid`, and `setpriv`. The launcher tests supply their own `codex` and `websocat` commands. ShellCheck is optional.
 
 | Command | What it checks |
 | --- | --- |
