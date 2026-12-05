@@ -9,6 +9,7 @@ All notable changes to this project will be documented in this file. This projec
 
 ### Added
 
+- Deliver channel-wide Zulip mentions ([PR #18](https://github.com/SeanTAllen/zulip-mention-listener/pull/18))
 
 ### Changed
 
