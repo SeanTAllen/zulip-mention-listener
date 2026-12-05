@@ -1,6 +1,6 @@
 # Zulip mention listener
 
-The listener delivers a link when someone mentions your session’s bot in Zulip. On Zulip 10.0 or later, it also delivers channel-wide mentions. It delivers a topic reply when someone posts in a channel topic where the bot has already sent a message. Use the Claude Code plugin, the Codex launcher, or an interactive Antigravity CLI session. An idle session can act on the link immediately. A busy Claude Code or Codex session finishes its current turn first. Antigravity can deliver a waiting link at the next model step, which can occur before the current turn ends.
+The listener delivers a link when someone mentions your session’s bot in Zulip. On Zulip 10.0 or later, it also delivers channel-wide mentions. It delivers a topic reply when someone posts in a channel topic that the bot follows or where it has already sent a message. Use the Claude Code plugin, the Codex launcher, or an interactive Antigravity CLI session. An idle session can act on the link immediately. A busy Claude Code or Codex session finishes its current turn first. Antigravity can deliver a waiting link at the next model step, which can occur before the current turn ends.
 
 ## Download a listener build
 
@@ -46,7 +46,7 @@ The plugin runs the compiled executable at `bin/zulip-mention-listener`.
 
 Topic replies require Zulip 10.0 or later. Subscribe the bot to each channel where it needs to receive replies. You can add the bot from the channel’s Subscribers tab.
 
-After the bot posts, each later message from someone else in that topic that does not qualify as a mention arrives as `Zulip topic reply: <message link>`. The sender can be a person or another bot. A qualifying mention arrives once as `Zulip mention: <message link>`. The listener skips the bot’s own messages. Participation carries over when you resume the session with the same bot.
+Follow a topic with the session bot to receive ordinary replies before the bot posts. Unfollowing stops those replies unless the bot has already posted in the topic. The listener checks the current follow preference when it processes the message. An ordinary reply arrives as `Zulip topic reply: <message link>`. The sender can be a person or another bot. A qualifying mention arrives once as `Zulip mention: <message link>`. The listener skips the bot’s own messages. Participation carries over when you resume the session with the same bot.
 
 ### Claude Code
 

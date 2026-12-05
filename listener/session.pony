@@ -22,8 +22,15 @@ class val _History
   let event_id: I64
   let bot: I64
   let message_id: I64
+  let check_follow: Bool
 
-  new val create(event_id': I64, message_id': I64, bot': I64) =>
+  new val create(
+    event_id': I64,
+    message_id': I64,
+    bot': I64,
+    check_follow': Bool = false)
+  =>
+    check_follow = check_follow'
     bot = bot'
     event_id = event_id'
     message_id = message_id'
@@ -32,6 +39,13 @@ class val _History
 
   fun target(): String =>
     let mid = message_id.string()
+    if check_follow then
+      return path() + "?" + QueryParams(
+        [
+          ("message_ids", "[" + mid + "]")
+          ("narrow", "[{\"operator\":\"is\",\"operand\":\"followed\"}]")
+        ])
+    end
     let narrow: String = "[{\"operator\":\"with\",\"operand\":\"" + mid +
       "\"},{\"operator\":\"sender\",\"operand\":" + bot.string() + "}]"
     path() + "?" + QueryParams(
@@ -238,11 +252,22 @@ actor _Session
         _backoff.success()
       | let h: _History =>
         let messages = obj("messages")? as JSONArray
-        if messages.size() > 0 then
-          let prior = messages(0)? as JSONObject
-          let prior_id = _Number(prior("id")?, 1)?
-          if (messages.size() != 1) or (prior_id >= h.message_id) or
-            (_Number(prior("sender_id")?, 1)? != h.bot)
+        if messages.size() == 0 then
+          if not h.check_follow then
+            _history = _History(h.event_id, h.message_id, h.bot, true)
+            _backoff.success()
+            return None
+          end
+        else
+          let result = messages(0)? as JSONObject
+          let mid = _Number(result("id")?, 1)?
+          if h.check_follow then
+            if (messages.size() != 1) or (mid != h.message_id) then
+              return _Failure(
+                "Zulip returned an invalid followed topic result.")
+            end
+          elseif (messages.size() != 1) or (mid >= h.message_id) or
+            (_Number(result("sender_id")?, 1)? != h.bot)
           then
             return _Failure("Zulip returned an invalid topic history result.")
           end

@@ -89,15 +89,46 @@ def run(directory):
         mention = post("owner", mentions["alpha"])
         wildcard = post("owner", "@**channel** " + mentions["alpha"])
         barrier = send(" ".join(mentions.values()))
+        def check(name, notices):
+            for kind, mid in notices:
+                line = outputs[name].get(timeout=15)
+                expected_line = f"Zulip {kind}: https://{realm.host}/#narrow/id/{mid}"
+                if line != expected_line:
+                    raise AssertionError(f"{name} expected {expected_line!r}, received {line!r}")
+
         for name, notices in (
             ("alpha", [("topic reply", first_reply), ("topic reply", reply), ("mention", mention), ("mention", wildcard), ("mention", barrier)]),
             ("bravo", [("topic reply", mention), ("mention", wildcard), ("mention", barrier)]),
         ):
-            for kind, mid in notices:
-                expected_line = f"Zulip {kind}: https://{realm.host}/#narrow/id/{mid}"
-                actual = outputs[name].get(timeout=15)
-                if actual != expected_line:
-                    raise AssertionError(f"{name} expected {expected_line!r}, received {actual!r}")
+            check(name, notices)
+
+        subscriptions = realm.request("users/me/subscriptions", profile="bravo")["subscriptions"]
+        channel_id = next(item["stream_id"] for item in subscriptions if item["name"] == CHANNEL)
+
+        def follow(name, policy):
+            realm.request("user_topics", {"stream_id": channel_id, "topic": topic,
+                                          "visibility_policy": policy}, profile=name)
+
+        follow("bravo", 3)
+        ordinary = send("Followed before posting")
+        overlap = send(mentions["bravo"])
+        check("bravo", [("topic reply", ordinary), ("mention", overlap)])
+        follow("bravo", 0)
+        send("Unfollowed before posting")
+        barrier = send(" ".join(mentions.values()))
+        for name in names:
+            check(name, [("mention", barrier)])
+
+        follow("alpha", 3)
+        realm.request("messages", {"type": "channel", "to": CHANNEL, "topic": topic,
+                                   "content": "Participating while following"}, profile="alpha")
+        both = send("Followed and participated")
+        check("alpha", [("topic reply", both)])
+        follow("alpha", 0)
+        still_participating = send("Unfollowed after posting")
+        barrier = send(" ".join(mentions.values()))
+        check("alpha", [("topic reply", still_participating), ("mention", barrier)])
+        check("bravo", [("mention", barrier)])
     print("Passed real Zulip topic replies, mention filtering and message link checks for both bots.")
 
 

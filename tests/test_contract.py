@@ -260,11 +260,14 @@ class ExecutableContract(ScriptedZulip):
         events[3]["message"]["sender_id"] = 21
         events[4]["message"]["type"] = "private"
         self.listen([(200, {"is_bot": True, "user_id": 21}),
-                     (200, {"queue_id": "q", "events": events}), (200, {"messages": []})])
+                     (200, {"queue_id": "q", "events": events}),
+                     (200, {"messages": []}), (200, {"messages": []})])
         self.assertEqual(self.notices, [f"Zulip mention: {self.site}/#narrow/id/{mid}"
                                         for mid in (210, 211, 212)])
-        self.assertEqual([params["anchor"] for _, path, params, _ in self.server.seen
-                          if path.endswith("/messages")], ["215"])
+        lookups = [params for _, path, params, _ in self.server.seen if path.endswith("/messages")]
+        self.assertEqual([p["anchor"] for p in lookups if "anchor" in p], ["215"])
+        self.assertEqual([p["message_ids"] for p in lookups if "message_ids" in p], ["[215]"])
+        self.assertEqual(self.server.seen[-1][2]["last_event_id"], "5")
 
     def test_legacy_queue_requires_a_personal_mention(self):
         flags = ["mentioned", "stream_wildcard_mentioned"]
@@ -286,17 +289,22 @@ class ExecutableContract(ScriptedZulip):
         self.listen([(200, {"is_bot": True, "user_id": 21}),
                      (200, {"queue_id": "q", "events": events}), (503, {}),
                      (200, {"messages": [{"id": 90, "sender_id": 21}]}),
-                     (200, {"messages": []}), (400, {"code": "BAD_NARROW"}),
+                     (200, {"messages": []}), (503, {}), (200, {"messages": [{"id": 104}]}),
+                     (400, {"code": "BAD_NARROW"}),
                      (200, {"messages": [{"id": 90, "sender_id": 21}]})])
         base = self.site + "/#narrow/id/"
         self.assertEqual(self.notices, ["Zulip mention: " + base + "100",
                                        "Zulip topic reply: " + base + "103",
+                                       "Zulip topic reply: " + base + "104",
                                        "Zulip topic reply: " + base + "106",
                                        "Zulip mention: " + base + "107"])
         self.assertEqual(self.server.seen[2][:2], ("GET", "/api/v1/events"))
         self.assertEqual(self.server.seen[2][2], {"dont_block": "true", "event_types": '["message"]',
                                                  "apply_markdown": "true"})
         queries = [params for _, path, params, _ in self.server.seen if path.endswith("/messages")]
+        follows = [p for p in queries if "message_ids" in p]
+        self.assertEqual(follows, [{"message_ids": "[104]", "narrow": '[{"operator":"is","operand":"followed"}]'}] * 2)
+        queries = [p for p in queries if "anchor" in p]
         self.assertEqual([params["anchor"] for params in queries], ["103", "103", "104", "105", "106"])
         for params in queries:
             self.assertEqual(json.loads(params["narrow"]),
@@ -305,6 +313,18 @@ class ExecutableContract(ScriptedZulip):
             self.assertEqual((params["num_before"], params["num_after"], params["include_anchor"]),
                              ("1", "0", "false"))
         self.assertEqual(self.server.seen[-1][2]["last_event_id"], "7")
+
+    def test_follow_lookup_validates_the_returned_message(self):
+        self.server.feature_level = 371
+        event = dict(message_event(), flags=[])
+        for messages in ([{"id": 630}], [{"id": 631}, {"id": 631}]):
+            with self.subTest(messages=messages):
+                self.server.actions.clear()
+                reason = self.listen([(200, {"is_bot": True, "user_id": 21}),
+                                      (200, {"queue_id": "q", "events": [event]}),
+                                      (200, {"messages": []}), (200, {"messages": messages})])
+                self.assertIn("invalid followed topic result", reason)
+                self.assertEqual(self.notices, [])
 
     def test_invalid_topic_history_stops_delivery(self):
         self.server.feature_level = 371
