@@ -9,6 +9,7 @@ All notable changes to this project will be documented in this file. This projec
 
 ### Added
 
+- Add macOS launchers for Codex and Antigravity ([PR #14](https://github.com/SeanTAllen/zulip-mention-listener/pull/14))
 
 ### Changed
 
