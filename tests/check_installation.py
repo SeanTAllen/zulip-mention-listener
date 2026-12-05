@@ -41,6 +41,9 @@ def check(shell, archive):
         else:
             command = [sys.executable, str(tests / "check_package.py")]
         subprocess.run(command, cwd=destination, env=env, check=True)
+        if os.name == "nt":
+            subprocess.run([sys.executable, str(tests / "check_windows_launchers.py")], cwd=destination,
+                           env=env, check=True)
         if sys.platform == "darwin":
             subprocess.run([sys.executable, "-m", "unittest", "-v", "test_codex_launcher", "test_agy"],
                            cwd=tests, env=env, check=True)
