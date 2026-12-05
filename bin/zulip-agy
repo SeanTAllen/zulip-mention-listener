@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -eu
 
+if [[ $OSTYPE == darwin* && ${BASH_VERSINFO[0]} -lt 5 ]]; then
+  echo 'Put Bash 5 or later on PATH to start this launcher on macOS.' >&2
+  exit 1
+fi
+
 usage() {
   printf '%s\n' 'Usage: zulip-agy "Bot display name"' \
     'Start this command as a daemon with the Antigravity CLI run_command tool.'
@@ -15,12 +20,19 @@ if [[ ! $conversation =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$
   echo 'Start zulip-agy inside the Antigravity CLI with run_command.' >&2
   exit 1
 fi
-listener=$(dirname -- "$(realpath -- "${BASH_SOURCE[0]}")")/zulip-mention-listener
+listener=$(dirname "$(realpath "${BASH_SOURCE[0]}")")/zulip-mention-listener
 if [[ ! -x $listener ]]; then
   echo 'Build the listener with make build before starting zulip-agy.' >&2
   exit 1
 fi
-for command in agentapi zulip-enroll flock setpriv timeout; do
+platform_tools=(flock setpriv timeout)
+lock=(flock -n 9)
+if [[ $OSTYPE == darwin* ]]; then
+  platform_tools=(python3)
+  guardian=${listener%/*}/zulip-darwin.py
+  lock=(python3 "$guardian" lock)
+fi
+for command in agentapi zulip-enroll "${platform_tools[@]}"; do
   if ! command -v "$command" >/dev/null; then
     echo "zulip-agy requires $command on PATH." >&2
     exit 1
@@ -31,12 +43,20 @@ umask 077
 lock_dir=$HOME/.cache/zulip-mention-listener
 mkdir -p -- "$lock_dir"
 exec 9>"$lock_dir/agy-${conversation,,}.lock"
-if ! flock -n 9; then
+if ! "${lock[@]}"; then
   echo 'A listener already owns this Antigravity conversation.' >&2
   exit 1
 fi
 
 run_child() {
+  local seconds=$1
+  shift
+  if [[ $OSTYPE == darwin* ]]; then
+    exec python3 "$guardian" run "$$" "$seconds" "$@" 9>&-
+  fi
+  if [[ $seconds != 0 ]]; then
+    set -- timeout --foreground -k 2 "$seconds" "$@"
+  fi
   # The worker can exit before setpriv installs the parent death signal.
   # shellcheck disable=SC2016
   exec setpriv --pdeathsig TERM -- sh -c '
@@ -46,15 +66,15 @@ run_child() {
   ' sh "$$" "$@" 9>&-
 }
 
-profile=$(run_child zulip-enroll --session "antigravity:$conversation" -- "$1")
-exec {notices}< <(run_child "$listener" --profile "$profile")
+profile=$(run_child 0 zulip-enroll --session "antigravity:$conversation" -- "$1")
+exec {notices}< <(run_child 0 "$listener" --profile "$profile")
 listener_pid=$!
 trap 'kill "$listener_pid" 2>/dev/null || true; wait "$listener_pid" 2>/dev/null || true' EXIT
 trap 'exit 1' HUP INT TERM
 while IFS= read -r -u "$notices" line; do
   case $line in
     'Zulip mention: https://'*|'Zulip topic reply: https://'*)
-      if ! (run_child timeout --foreground -k 2 20 agentapi send-message "$conversation" "$line") </dev/null >/dev/null 2>&1; then
+      if ! (run_child 20 agentapi send-message "$conversation" "$line") </dev/null >/dev/null 2>&1; then
         echo 'Could not confirm notice delivery. Check Zulip before starting the listener again.' >&2
         exit 1
       fi ;;
