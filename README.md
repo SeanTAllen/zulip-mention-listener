@@ -70,7 +70,15 @@ Use an interactive Claude Code installation. Configure the separate `zulip-enrol
    Zulip mention: https://chat.example.org/#narrow/id/631
    ```
 
-The plugin waits for enrollment, then registers for new messages. To listen again after exit, resume the same Claude session with the same plugin directory. Each run starts with a new Zulip event queue. Messages from before registration stay in Zulip.
+The plugin waits for enrollment, then registers for new messages. The listener uses the session ID that Claude gives it at startup. If you switch conversations with `/resume` inside Claude, the listener can keep using the original session ID.
+
+To listen in a saved conversation, exit Claude. From the same checkout, start Claude with the saved conversation’s ID and the same plugin directory. Replace `UUID` with the session ID.
+
+```sh
+claude --resume UUID --plugin-dir /absolute/path/to/zulip-mention-listener
+```
+
+The listener reuses the enrollment for that conversation and registers a new Zulip event queue. Send a fresh @mention to its bot to check delivery. Check Zulip directly for mentions sent before registration.
 
 ### Codex
 
