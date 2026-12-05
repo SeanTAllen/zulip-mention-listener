@@ -1,5 +1,6 @@
 """Exercise the native entry points from an extracted Windows release archive."""
 
+import hashlib
 import json
 import os
 import shutil
@@ -8,6 +9,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+import uuid
 
 from scripted_zulip import ScriptedZulip, message_event, write_profile
 
@@ -64,6 +66,39 @@ class WindowsLaunchers(ScriptedZulip):
                 finally:
                     process.kill()
                 process.communicate(timeout=5)
+
+    def test_codex_forwards_after_a_burst_of_events(self):
+        with tempfile.TemporaryDirectory() as work:
+            home = Path(work)
+            shutil.copy2(BIN / "zulip-codex.exe", home / "codex.exe")
+            shutil.copy2(Path(__file__).with_name("windows_codex_fixture.py"), home / "codex.py")
+            env = dict(os.environ, HOME=work, USERPROFILE=work, FIXTURE_THREAD=THREAD,
+                       PATH=work + os.pathsep + os.environ["PATH"])
+            self.server.actions = [(200, {"is_bot": True, "user_id": 21}),
+                                   (200, {"queue_id": "q", "last_event_id": -1}),
+                                   (200, {"events": [message_event()]})]
+            with subprocess.Popen([BIN / "zulip-codex.exe"], cwd=work, env=env, stderr=subprocess.PIPE,
+                                  text=True) as process:
+                try:
+                    deadline = time.monotonic() + 12
+                    while not (home / "enroll").is_file() and time.monotonic() < deadline and process.poll() is None:
+                        time.sleep(0.05)
+                    self.assertTrue((home / "enroll").is_file(), "Codex failed to drain thread events")
+                    digest = hashlib.sha256(("codex:" + THREAD).encode()).hexdigest()
+                    profile = home / ".config/pony-zulip/sessions" / digest / "zuliprc"
+                    profile.parent.mkdir(parents=True, exist_ok=True)
+                    write_profile(profile, self.site, ca=self.cert)
+                    _, diagnostics = process.communicate(timeout=20)
+                finally:
+                    process.kill()
+            self.assertEqual(process.returncode, 23, diagnostics)
+            request = json.loads((home / "notice.json").read_text())
+            self.assertEqual(request["method"], "thread/queue/add")
+            params = request["params"]
+            self.assertEqual(params["threadId"], THREAD)
+            self.assertEqual(uuid.UUID(params["clientUserMessageId"]).version, 4)
+            self.assertEqual(params["input"], [{"type": "text", "text": "Zulip mention: " + self.site +
+                                                "/#narrow/id/631", "text_elements": []}])
 
     def test_agy_enrolls_and_delivers(self):
         with tempfile.TemporaryDirectory(prefix="Windows bot ") as work:
