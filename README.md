@@ -4,7 +4,7 @@ The listener delivers a link when someone mentions your session's bot in Zulip. 
 
 ## Download a listener build
 
-For releases after 0.1.0, download the platform asset for your operating system and processor (x64 or arm64) from [GitHub Releases](https://github.com/SeanTAllen/zulip-mention-listener/releases). Extract the whole archive into a directory of your choice. It creates a `zulip-mention-listener` directory with the Claude plugin and a `bin` directory. The Linux archive also includes the Codex and Antigravity launchers. On Windows, keep the DLLs beside `bin/zulip-mention-listener.exe`.
+For releases after 0.1.0, download the platform asset for your operating system and processor (x64 or arm64) from [GitHub Releases](https://github.com/SeanTAllen/zulip-mention-listener/releases). Extract the whole archive into a directory of your choice. It creates a `zulip-mention-listener` directory with the Claude plugin and a `bin` directory. The Linux archive also includes the Codex and Antigravity launchers. For macOS, use a release after 0.1.1 to get both launchers. On Windows, keep the DLLs beside `bin/zulip-mention-listener.exe`.
 
 For example, on x64 Linux or WSL, run these commands in the directory where you downloaded the archive. Replace `X.Y.Z` with the release version.
 
@@ -17,7 +17,7 @@ Use the absolute path to the extracted `zulip-mention-listener` directory in the
 
 For an unreleased build, download the artifact for your platform from a successful [main branch build](https://github.com/SeanTAllen/zulip-mention-listener/actions/workflows/build.yml?query=branch%3Amain+event%3Apush+is%3Asuccess). Extract the platform archive inside that artifact as described above.
 
-The Linux executable links musl and its native libraries statically. HTTPS still requires trusted CA certificates. Use `SSL_CERT_FILE` to select your system's CA bundle if the listener cannot find it. Both macOS builds target macOS 15 or later. The Windows build requires Windows 11 or Windows Server 2022 or later. The Codex and Antigravity launchers still require Linux.
+The Linux executable links musl and its native libraries statically. HTTPS still requires trusted CA certificates. Use `SSL_CERT_FILE` to select your system's CA bundle if the listener cannot find it. Both macOS builds target macOS 15 or later. The Windows build requires Windows 11 or Windows Server 2022 or later.
 
 CI builds the downloadable executables with the latest stable ponyc release from GitHub. CI artifact names include the compiler version. Release asset names include the listener version. At 08:37 UTC each day, CI tests the same targets with the latest ponyc nightly available for each platform. Each job runs PonyTest and checks the extracted archive. See the [release process](RELEASE_PROCESS.md) to cut a release.
 
@@ -74,9 +74,9 @@ The plugin waits for enrollment, then registers for new messages. To listen agai
 
 ### Codex
 
-[Download](#download-a-listener-build) or [build](#build-the-listener) the listener. Configure the separate `zulip-enroll` helper for your Zulip service. The launcher requires Linux, Bash, `jq`, and the `setsid` and `setpriv` commands from util-linux. Put the `websocat` executable for your processor on your path. [Download websocat 1.14.1](https://github.com/vi/websocat/releases/tag/v1.14.1)
+[Download](#download-a-listener-build) or [build](#build-the-listener) the listener. Configure the separate `zulip-enroll` helper for your Zulip service. The launcher uses Bash and `jq`. On Linux, install the `setsid` and `setpriv` commands from util-linux. On macOS, put Bash 5 or later and Python 3 on your path. Put the `websocat` executable for your processor on your path. [Download websocat 1.14.1](https://github.com/vi/websocat/releases/tag/v1.14.1)
 
-Download `codex-package-<architecture>-unknown-linux-musl.tar.gz` for your processor. Extract the archive and put its `bin` directory on your path. [Codex 0.171.0 release](https://github.com/openai/codex/releases/tag/rust-v0.171.0)
+On macOS, put the native `codex` executable on your path. On Linux, download `codex-package-<architecture>-unknown-linux-musl.tar.gz` for your processor. Extract the archive and put its `bin` directory on your path. [Codex 0.171.0 release](https://github.com/openai/codex/releases/tag/rust-v0.171.0)
 
 1. From the checkout where you want to work, start the launcher with its absolute path. It opens an interactive Codex terminal with your usual settings and credentials.
 
@@ -100,7 +100,7 @@ Closing the terminal stops the listener. If the launcher has already submitted a
 
 ### Antigravity CLI
 
-Use Antigravity CLI (`agy`) 1.5.21 on Linux. [Download](#download-a-listener-build) or [build](#build-the-listener) the listener. Configure `zulip-enroll` for your Zulip service. Install Bash, GNU coreutils, and the `flock` and `setpriv` commands from util-linux. [Antigravity CLI installer](https://antigravity.google/cli)
+Use Antigravity CLI (`agy`) with its `agentapi` command. The Linux acceptance test uses version 1.5.21. [Download](#download-a-listener-build) or [build](#build-the-listener) the listener. Configure `zulip-enroll` for your Zulip service. On macOS, put Bash 5 or later and Python 3 on your path. On Linux, install Bash, GNU coreutils, and the `flock` and `setpriv` commands from util-linux. [Antigravity CLI installer](https://antigravity.google/cli)
 
 1. Start `agy` in the checkout where you want to work. Keep your usual approval settings.
 

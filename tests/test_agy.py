@@ -1,7 +1,6 @@
 import json
 import os
 from pathlib import Path
-import select
 import signal
 import subprocess
 import sys
@@ -9,6 +8,7 @@ import tempfile
 import threading
 import time
 
+from process_status import process_running
 from scripted_zulip import EXECUTABLE, ScriptedZulip, message_event
 
 
@@ -28,7 +28,8 @@ with open(name + ".jsonl", "a") as log:
     print(json.dumps(sys.argv[1:]), file=log)
 if name == "zulip-enroll":
     if os.environ.get("HOLD_ENROLLMENT"):
-        Path("enrolling").touch()
+        Path("enroll.tmp").write_text(str(os.getpid()))
+        Path("enroll.tmp").rename("enrolling")
         while not Path("release").exists():
             time.sleep(0.01)
     print(os.environ["PROFILE"])
@@ -168,13 +169,7 @@ class AntigravityAdapter(ScriptedZulip):
 
     def test_killed_adapter_releases_blocked_enrollment(self):
         owner = self.hold_enrollment()
-        children = Path(f"/proc/{owner.pid}/task/{owner.pid}/children").read_text().split()
-        self.assertEqual(len(children), 1)
-        pidfd = os.pidfd_open(int(children[0]))
-        self.addCleanup(os.close, pidfd)
-        owner.kill()
-        owner.wait(timeout=5)
-        self.assertTrue(select.select([pidfd], [], [], 4)[0], "Enrollment survived the adapter")
+        self.kill_and_check_helper(owner, int((self.work / "enrolling").read_text()))
 
         self.server.actions = [(418, {})]
         code, _, err = self.finish(self.launch(BOT))
@@ -223,11 +218,15 @@ class AntigravityAdapter(ScriptedZulip):
         while not sending.exists():
             self.assertLess(time.monotonic(), deadline, "The sender did not start")
             time.sleep(0.01)
-        pidfd = os.pidfd_open(int(sending.read_text()))
-        self.addCleanup(os.close, pidfd)
+        self.kill_and_check_helper(owner, int(sending.read_text()))
+
+    def kill_and_check_helper(self, owner, pid):
         owner.kill()
         owner.wait(timeout=5)
-        self.assertTrue(select.select([pidfd], [], [], 4)[0], "Sender survived the adapter")
+        deadline = time.monotonic() + 4
+        while process_running(pid):
+            self.assertLess(time.monotonic(), deadline, f"Process {pid} survived the adapter")
+            time.sleep(0.05)
 
     def test_killed_adapter_stops_polling_listener_and_releases_conversation(self):
         polling = threading.Event()
@@ -242,14 +241,10 @@ class AntigravityAdapter(ScriptedZulip):
         self.server.actions = [(200, {"is_bot": True, "user_id": 21}), self.register("q"), blocked_poll]
         owner = self.launch(BOT)
         self.assertTrue(polling.wait(5), "Listener did not poll")
-        children = Path(f"/proc/{owner.pid}/task/{owner.pid}/children").read_text().split()
-        listeners = [int(pid) for pid in children if Path(f"/proc/{pid}/exe").resolve() == EXECUTABLE]
-        self.assertEqual(len(listeners), 1)
-        pidfd = os.pidfd_open(listeners[0])
-        self.addCleanup(os.close, pidfd)
         owner.kill()
-        owner.wait(timeout=5)
-        self.assertTrue(select.select([pidfd], [], [], 4)[0], "Listener survived the adapter")
+        # The polling listener inherits stderr. EOF means it has released
+        # that pipe while the fixture still holds its request open.
+        owner.communicate(timeout=5)
         release.set()
 
         self.server.actions = [(200, {"is_bot": True, "user_id": 21}), self.register("resumed"),

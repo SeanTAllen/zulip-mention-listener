@@ -4,7 +4,7 @@ set -eu
 expected_parent=$1
 resume=$2
 if [[ $PPID != "$expected_parent" ]]; then exit 1; fi
-bin_dir=$(dirname -- "${BASH_SOURCE[0]}")
+bin_dir=$(dirname "${BASH_SOURCE[0]}")
 directory=''
 cleanup() {
   trap '' TERM HUP INT
@@ -67,7 +67,12 @@ forward() {
   bound_thread=$thread
   while IFS= read -r notice; do
     if [[ $notice == 'Zulip mention: https://'* || $notice == 'Zulip topic reply: https://'* ]]; then
-      IFS= read -r message_id </proc/sys/kernel/random/uuid || return 1
+      if [[ $OSTYPE == darwin* ]]; then
+        message_id=$(uuidgen) || return 1
+        message_id=${message_id,,}
+      else
+        IFS= read -r message_id </proc/sys/kernel/random/uuid || return 1
+      fi
       jq -Rc --arg thread "$thread" --arg id "$message_id" '
         {id:2, method:"thread/queue/add", params:{threadId:$thread, clientUserMessageId:$id,
          input:[{type:"text", text:., text_elements:[]}]}}' <<<"$notice" >&"$to_server" || return 1

@@ -31,12 +31,13 @@ def package(target, version):
                 raise ValueError("Cannot locate the listener in the Claude monitor command")
             monitor["command"] = monitor["command"].replace(executable, executable[:-1] + '.exe"')
             monitor_file.write_text(json.dumps(monitors, indent=2) + "\n")
-        elif target.startswith("linux-"):
-            shutil.copy2(Path("build/musl") / name, binaries)
+        else:
+            linux = target.startswith("linux-")
+            shutil.copy2((Path("build/musl") if linux else Path("bin")) / name, binaries)
+            if not linux:
+                shutil.copy2(Path("bin/zulip-darwin.py"), binaries)
             for launcher in ("zulip-codex", "zulip-codex-worker", "zulip-agy"):
                 shutil.copy2(Path("bin") / launcher, binaries)
-        else:
-            shutil.copy2(Path("bin") / name, binaries)
 
         output = Path("dist") / f"{name}-{target}-ponyc-{version}"
         output.parent.mkdir(exist_ok=True)

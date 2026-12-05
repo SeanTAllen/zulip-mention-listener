@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -eu
 
+if [[ $OSTYPE == darwin* && ${BASH_VERSINFO[0]} -lt 5 ]]; then
+  echo 'Put Bash 5 or later on PATH to start this launcher on macOS.' >&2
+  exit 1
+fi
+
 usage() {
   printf '%s\n' 'Usage: zulip-codex [resume THREAD_UUID]' \
     'Start an interactive Codex session with Zulip mentions and topic replies, or resume a saved thread.'
@@ -17,12 +22,14 @@ case $# in
   *) usage >&2; exit 2 ;;
 esac
 
-bin_dir=$(dirname -- "$(realpath -- "${BASH_SOURCE[0]}")")
+bin_dir=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
 if [[ ! -x "$bin_dir/zulip-mention-listener" ]]; then
   echo 'Build the listener with make build before starting zulip-codex.' >&2
   exit 1
 fi
-for program in codex jq websocat setsid setpriv; do
+platform_tools=(setsid setpriv)
+if [[ $OSTYPE == darwin* ]]; then platform_tools=(python3 uuidgen); fi
+for program in codex jq websocat "${platform_tools[@]}"; do
   if ! command -v "$program" >/dev/null; then
     echo "zulip-codex requires $program on PATH." >&2
     exit 1
@@ -30,6 +37,9 @@ for program in codex jq websocat setsid setpriv; do
 done
 
 if ! IFS= read -r -t 30 endpoint < <(
+  if [[ $OSTYPE == darwin* ]]; then
+    exec python3 "$bin_dir/zulip-darwin.py" codex "$$" "$bin_dir/zulip-codex-worker" "$thread" </dev/null
+  fi
   exec setsid setpriv --pdeathsig TERM -- "$bin_dir/zulip-codex-worker" "$$" "$thread" </dev/null
 ); then
   echo 'zulip-codex could not start its private Codex server.' >&2

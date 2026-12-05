@@ -12,6 +12,7 @@ import time
 import unittest
 import uuid
 
+from process_status import process_running
 from scripted_zulip import EXECUTABLE
 
 
@@ -31,7 +32,9 @@ def fake_program():
         temporary.rename(path)
 
     def record_process(name):
-        record(name, {"args": args, "pid": os.getpid(), "group": os.getpgrp()})
+        mask = os.umask(0)
+        os.umask(mask)
+        record(name, {"args": args, "pid": os.getpid(), "group": os.getpgrp(), "umask": mask})
 
     if any("realm.example" in arg for arg in args):
         record("notice-in-argv", program)
@@ -120,6 +123,8 @@ class CodexLauncher(unittest.TestCase):
         self.launcher = directory / "zulip-codex"
         for name in ("zulip-codex", "zulip-codex-worker"):
             shutil.copy2(BIN / name, directory)
+        if sys.platform == "darwin":
+            shutil.copy2(BIN / "zulip-darwin.py", directory)
         (directory / "real-jq").symlink_to(shutil.which("jq"))
         for name in ("codex", "zulip-mention-listener", "websocat", "jq"):
             fake = directory / name
@@ -214,12 +219,7 @@ class CodexLauncher(unittest.TestCase):
         self.wait_for(lambda: not directory.exists(),
                       "private socket directory removal")
         for name, pid in self.processes().items():
-            def stopped():
-                try:
-                    return Path(f"/proc/{pid}/stat").read_text().split(") ")[1][0] == "Z"
-                except FileNotFoundError:
-                    return True
-            self.wait_for(stopped, f"{name} process {pid} to stop")
+            self.wait_for(lambda: not process_running(pid), f"{name} process {pid} to stop")
 
     def test_cli(self):
         for args, valid in ((["--help"], True), (["resume"], False),
@@ -242,8 +242,8 @@ class CodexLauncher(unittest.TestCase):
         self.await_file("grandchild")
         tui = self.await_file("tui")
         self.assertEqual(tui["args"], ["--remote", self.endpoint()])
-        for pid in (tui["pid"], self.record("server")["pid"]):
-            self.assertRegex(Path(f"/proc/{pid}/status").read_text(), r"(?m)^Umask:\s+0027$")
+        self.assertEqual(tui["umask"], 0o027)
+        self.assertEqual(self.record("server")["umask"], 0o027)
         private_directory = Path(self.endpoint().removeprefix("unix://")).parent
         self.assertEqual(stat.S_IMODE(private_directory.stat().st_mode), 0o700)
         self.assertEqual(self.await_file("listener")["args"], ["--codex", THREAD])
