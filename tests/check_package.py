@@ -6,7 +6,7 @@ import ssl
 import subprocess
 import unittest
 
-from scripted_zulip import EXECUTABLE, ScriptedZulip, write_profile
+from scripted_zulip import EXECUTABLE, ScriptedZulip, transport_env, write_profile
 from test_contract import ExecutableContract
 
 
@@ -15,12 +15,9 @@ from test_contract import ExecutableContract
 class WindowsTrustStore(ScriptedZulip):
     def test_native_root(self):
         write_profile(self.path, self.site)
-        env = dict(os.environ)
-        env.pop("SSL_CERT_FILE", None)
-        env.pop("SSL_CERT_DIR", None)
 
-        def listen():
-            return subprocess.run([EXECUTABLE, "--profile", self.path], env=env,
+        def listen(**settings):
+            return subprocess.run([EXECUTABLE, "--profile", self.path], env=transport_env(**settings),
                                   capture_output=True, text=True, timeout=8)
 
         self.assertIn("certificate verification", listen().stderr)
@@ -33,6 +30,19 @@ class WindowsTrustStore(ScriptedZulip):
         self.assertEqual(result.returncode, 1)
         self.assertIn("HTTP 418", result.stderr)
         self.assertEqual(len(self.server.seen), 1)
+        other = self.unrelated_ca()
+        empty_dir = self.folder / "empty-ca-directory"
+        empty_dir.mkdir()
+        for profile_ca, settings in [(other, {}), (None, {"SSL_CERT_FILE": str(other)}),
+                                     (None, {"SSL_CERT_DIR": str(empty_dir)})]:
+            with self.subTest(profile_ca=profile_ca, settings=settings):
+                self.server.seen.clear()
+                write_profile(self.path, self.site, ca=profile_ca)
+                self.assertIn("certificate verification", listen(**settings).stderr)
+                self.assertEqual(self.server.seen, [])
+
+        self.assertIn("HTTP 418", listen(SSL_CERT_FILE="", SSL_CERT_DIR="").stderr)
+        self.assertEqual(len(self.server.seen), 1)
 
 
 if __name__ == "__main__":
@@ -43,6 +53,9 @@ if __name__ == "__main__":
     cases = (
         "test_cli_help_and_missing_option_value",
         "test_channel_filter_and_notice_format",
+        "test_large_event_body_preserves_html_attributes",
+        "test_https_proxy_selection",
+        "test_profile_ca_overrides_environment",
         "test_untrusted_certificate",
         "test_certificate_must_match_host",
         "test_default_ca_file_from_environment",

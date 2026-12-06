@@ -2,6 +2,18 @@
 
 The executable starts in `cmd/`. The Pony code in `listener/` reads the profile, manages the Zulip queue, and checks each event for a mention or a topic reply. The C code in `native/` calls libcurl for HTTPS requests and passes HTML start and end tags from the libxml2 SAX parser to Pony. A separate thread in the C code detects when the monitor's output pipe closes during a blocking call.
 
+## HTTPS and HTML
+
+Pony selects the HTTPS proxy and CA settings for each request. A profile CA file replaces the default CA file and clears the CA directory. Without a profile CA, a nonempty `SSL_CERT_FILE` replaces the default file and a nonempty `SSL_CERT_DIR` replaces the default directory. Libcurl keeps its default for each setting the environment leaves empty or unset. On Windows, the listener requests the native CA store when the profile supplies no CA file and both environment settings are empty or unset.
+
+The listener reads `https_proxy` first. If that variable is absent, it reads `HTTPS_PROXY`. An empty value disables the proxy. Libcurl applies its host bypass rules.
+
+When the headers end, libcurl provides the HTTP status to Pony. Pony reads successful responses and rate-limit responses. It also reads a bad-request body when polling or fetching history. Other HTTP errors go to the session without waiting for a body. A progress callback checks the active Claude binding while libcurl waits. All callbacks finish before the request returns.
+
+The curl adapter uses the installed headers to pair each variadic option with its C argument type and to identify certificate errors. It owns the curl handle and header list for the duration of the request. The OpenSSL callback accepts an EOF-delimited response when the peer omits the TLS close notification. Libcurl still checks any declared length. The Pony HTTP client can send CONNECT. Using it here would require negotiating TLS with the origin on the established proxy tunnel. It would also require implementing trust-store selection and low-speed timeouts.
+
+Libxml2 parses rendered HTML and supplies start and end tags. Pony reads the attribute pairs during the start callback and checks the mention classes and user ID. The native adapter initializes the SAX handler from the installed headers and releases the parser after checking its error status. This keeps the parser's structure layout out of Pony. Replacing libxml2 would require implementing its handling of character references, malformed markup and omitted closing tags.
+
 ## Session and profile
 
 Claude Code starts one monitor per interactive Claude process from [the monitor configuration](monitors/monitors.json). The monitor runs `bin/zulip-mention-listener --claude`. The plugin’s session hooks record the active conversation for that process. The monitor discards its pending request and registers a fresh queue when the active conversation changes. The enrollment command and the listener locate the same profile. Both take the SHA-256 digest of the UTF-8 string `claude:<session-id>` and use its lowercase hexadecimal form in the path below.
