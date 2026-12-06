@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file. This projec
 ### Changed
 
 - Handle large Codex events during Zulip forwarding ([PR #33](https://github.com/SeanTAllen/zulip-mention-listener/pull/33))
+- Simplify Antigravity launcher requirements ([PR #34](https://github.com/SeanTAllen/zulip-mention-listener/pull/34))
 
 ## [0.2.0] - 2026-12-05
 
