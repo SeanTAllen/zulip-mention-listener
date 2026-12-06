@@ -57,7 +57,7 @@ primitive _AgyCommand
       end
       let dir = Path.join(home, ".cache/zulip-mention-listener")
       ifdef posix then @umask(0x3f) end
-      if not FilePath(FileAuth(env.root), dir).mkdir() then
+      if not _SessionDirectory(FileAuth(env.root), dir) then
         _Output.status("Cannot open the conversation lock directory.")
         env.exitcode(1)
         return

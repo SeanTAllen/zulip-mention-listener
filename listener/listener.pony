@@ -142,7 +142,7 @@ primitive Listener
         let dir: String = home + "/.config/pony-zulip/claude-monitors"
         let file =
           try
-            if not FilePath(FileAuth(env.root), dir).mkdir() then error end
+            if not _SessionDirectory(FileAuth(env.root), dir) then error end
             _BindingFile(dir, owner)?
           else
             _Stop(env, "Cannot open the Claude session binding.", false)

@@ -27,9 +27,15 @@ def environment(home):
     return env
 
 
+def binding_cwd(executable, env):
+    if os.name == "nt" and executable == LEGACY:
+        return env["HOME"]
+    return None
+
+
 def hook(env, action, session, executable=EXECUTABLE, check=True):
     return subprocess.run([executable, "--claude-" + action], env=dict(env, CLAUDE_CODE_SESSION_ID=session),
-                          capture_output=True, check=check, timeout=12)
+                          cwd=binding_cwd(executable, env), capture_output=True, check=check, timeout=12)
 
 
 class BindingHooks(unittest.TestCase):
@@ -65,6 +71,19 @@ class BindingHooks(unittest.TestCase):
             resumed = read()
             self.assertEqual(resumed[32:], active[32:])
             self.assertNotIn(resumed[:32], [paused[:32], active[:32]])
+
+    @unittest.skipUnless(os.name == "nt", "Windows drive roots")
+    def test_binding_from_drive_root(self):
+        command = [EXECUTABLE, "--claude-start"]
+        env = dict(self.env, CLAUDE_CODE_SESSION_ID="A")
+        subprocess.run(command, cwd=self.home.anchor, env=env, check=True, timeout=12)
+        self.assertEqual(self.record().read_bytes()[33:], digest("A"))
+
+    def test_binding_directory_is_a_file(self):
+        self.directory.parent.mkdir(parents=True)
+        self.directory.write_bytes(b"existing")
+        self.assertNotEqual(hook(self.env, "start", "A", check=False).returncode, 0)
+        self.assertEqual(self.directory.read_bytes(), b"existing")
 
     def test_hook_uses_existing_file_lock(self):
         hook(self.env, "start", "A")
@@ -215,6 +234,7 @@ class BindingSwitch(ScriptedZulip):
                              (200, {"events": [message_event(message_id=902)]})]
             hook(env, "start", "A", hook_command)
             with subprocess.Popen([monitor_command, "--claude"], env=dict(env, CLAUDE_CODE_SESSION_ID="A"),
+                                  cwd=binding_cwd(monitor_command, env),
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE) as monitor:
                 try:
                     self.assertTrue(entered.wait(10))
