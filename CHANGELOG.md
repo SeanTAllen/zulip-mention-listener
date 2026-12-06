@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. This projec
 
 ### Fixed
 
+- Start Windows listeners from another drive ([PR #38](https://github.com/SeanTAllen/zulip-mention-listener/pull/38))
 
 ### Added
 
