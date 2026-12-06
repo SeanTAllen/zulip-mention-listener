@@ -1,5 +1,6 @@
 import base64
 import configparser
+import csv
 import hashlib
 import json
 import os
@@ -20,6 +21,10 @@ SSH = Path(__file__).with_name("enrollment_ssh.py")
 
 def environment(home):
     if os.name == "nt":
+        identity = subprocess.check_output(["whoami", "/user", "/fo", "csv", "/nh"], text=True)
+        sid = next(csv.reader(identity.splitlines()))[1]
+        subprocess.run(["icacls", home, "/inheritance:r", "/grant:r", f"*{sid}:(OI)(CI)F"],
+                       capture_output=True, check=True, timeout=10)
         fixture = Path(__file__).resolve().parents[1] / "build/fixture.exe"
         shutil.copy2(fixture, home / "ssh.exe")
         shutil.copy2(SSH, home / "ssh.py")
@@ -300,8 +305,10 @@ class NativeEnrollment(unittest.TestCase):
         native = [COMMAND]
 
         def run(client, *args):
-            return subprocess.run([*client, *args], cwd=self.home, env=self.env, capture_output=True,
-                                  encoding="utf-8", check=True, timeout=15)
+            result = subprocess.run([*client, *args], cwd=self.home, env=self.env, capture_output=True,
+                                    encoding="utf-8", timeout=15)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result
 
         run(legacy, "setup")
         key = (self.prefix / "enrollment-key").read_bytes()
@@ -357,6 +364,7 @@ class Enrollment(ScriptedZulip):
     def test_profiles_authenticate_the_listener(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
+            env = environment(home)
             prefix = home / ".config/pony-zulip"
             prefix.mkdir(parents=True)
             key = b"\0\0\0\x0bssh-ed25519\0\0\0\x20" + bytes(32)
@@ -370,7 +378,6 @@ class Enrollment(ScriptedZulip):
                                          "key": "a" * 32}))
             (prefix / "enrollment-key").write_text("fixture")
             (prefix / "enrollment-key").chmod(0o600)
-            env = environment(home)
             if os.name == "nt":
                 env.update(HOMEDRIVE=home.drive, HOMEPATH=str(home)[len(home.drive):])
                 env.pop("USERPROFILE")
@@ -382,7 +389,8 @@ class Enrollment(ScriptedZulip):
                         else:
                             env.pop("HOME", None)
                     result = subprocess.run([COMMAND, "Fixture bot"], env={**env, variable: "same-id"},
-                                            capture_output=True, encoding="utf-8", timeout=10, check=True)
+                                            capture_output=True, encoding="utf-8", timeout=10)
+                    self.assertEqual(result.returncode, 0, result.stderr)
                     actual = Path(result.stdout.strip())
                     profile = configparser.ConfigParser(interpolation=None)
                     profile.read(actual)
