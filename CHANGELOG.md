@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file. This projec
 
 ### Changed
 
+- Increase the Codex receive buffer on Linux and macOS ([PR #25](https://github.com/SeanTAllen/zulip-mention-listener/pull/25))
 
 ## [0.2.0] - 2026-12-05
 
