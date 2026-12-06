@@ -8,7 +8,7 @@ import tempfile
 def package_windows_launchers(binaries, native):
     for launcher in ("zulip-codex", "zulip-agy"):
         shutil.copy2(native / f"{launcher}.exe", binaries)
-        shutil.copy2(Path("windows") / f"{launcher}.py", binaries)
+    shutil.copy2(Path("windows/zulip-codex.py"), binaries)
     shutil.copy2(Path("windows/zulip_windows.py"), binaries)
     shutil.copy2(Path("windows/zulip-listener.ps1"), binaries)
 

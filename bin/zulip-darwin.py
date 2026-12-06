@@ -1,7 +1,6 @@
-"""Process ownership and locking for the macOS launchers."""
+"""Supervise the private Codex worker on macOS."""
 
 from contextlib import closing
-import fcntl
 import os
 import select
 import signal
@@ -11,7 +10,7 @@ import tempfile
 import time
 
 
-def supervise(owner, timeout, command, codex=False):
+def supervise(owner, command):
     os.setsid()
     signals = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
     with closing(select.kqueue()) as queue:
@@ -33,11 +32,10 @@ def supervise(owner, timeout, command, codex=False):
         child = subprocess.Popen(command, start_new_session=True)
         try:
             # Only the child owns the command's pipes. A waiting supervisor must
-            # not keep enrollment output or the startup handshake open.
+            # not keep the startup handshake open.
             for fd in (0, 1, 2):
                 if fd != queue.fileno():
                     os.closerange(fd, fd + 1)
-            deadline = time.monotonic() + timeout if timeout else None
             exited = select.kevent(child.pid, filter=select.KQ_FILTER_PROC,
                                    flags=select.KQ_EV_ADD, fflags=select.KQ_NOTE_EXIT)
             try:
@@ -45,15 +43,13 @@ def supervise(owner, timeout, command, codex=False):
             except ProcessLookupError:
                 events = [exited]
             else:
-                remaining = None if deadline is None else max(0, deadline - time.monotonic())
-                events = queue.control(None, len(changes) + 1, remaining)
+                events = queue.control(None, len(changes) + 1)
             if any(event.filter == select.KQ_FILTER_PROC and event.ident == child.pid for event in events):
-                if codex:
-                    # A killed worker cannot run its trap to stop the private server.
-                    try:
-                        os.killpg(child.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
+                # A killed worker cannot run its trap to stop the private server.
+                try:
+                    os.killpg(child.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
                 status = child.wait()
                 return status if status >= 0 else 128 - status
         finally:
@@ -71,20 +67,9 @@ def supervise(owner, timeout, command, codex=False):
 
 
 def main():
-    mode, *args = sys.argv[1:]
-    if mode == "lock":
-        try:
-            fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return 1
-        return 0
-    owner = int(args.pop(0))
-    if mode == "codex":
-        worker, thread = args
-        with tempfile.TemporaryDirectory(dir="/tmp", prefix="zulip-codex.") as directory:
-            return supervise(owner, 0, [worker, str(os.getpid()), thread, directory], codex=True)
-    timeout = int(args.pop(0))
-    return supervise(owner, timeout, args)
+    _, owner, worker, thread = sys.argv[1:]
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="zulip-codex.") as directory:
+        return supervise(int(owner), [worker, str(os.getpid()), thread, directory])
 
 
 if __name__ == "__main__":

@@ -24,7 +24,16 @@ from pathlib import Path
 import sys
 import time
 
+import subprocess
+
 name = Path(sys.argv[0]).name
+if os.environ.get("GRANDCHILD") == name:
+    grand = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(45)"])
+    Path("grand.tmp").write_text(str(grand.pid))
+    Path("grand.tmp").rename("grandchild")
+if os.environ.get("READ_INPUT") and name == "zulip-enroll":
+    Path("enroll.input").write_text(sys.stdin.read())
+
 with open(name + ".jsonl", "a") as log:
     print(json.dumps(sys.argv[1:]), file=log)
 if name == "zulip-enroll":
@@ -70,10 +79,10 @@ class AntigravityAdapter(ScriptedZulip):
             return []
         return [json.loads(line) for line in path.read_text().splitlines()]
 
-    def launch(self, *args, **env):
+    def launch(self, *args, stdin=subprocess.DEVNULL, **env):
         child = subprocess.Popen(
             [ADAPTER, *args], cwd=self.work, env={**self.env, **env},
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stdin=stdin, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, text=True, start_new_session=True,
         )
 
@@ -112,11 +121,11 @@ class AntigravityAdapter(ScriptedZulip):
         event = dict(message_event(message_id=759), flags=[])
         self.server.actions = [(200, {"is_bot": True, "user_id": 21}),
                                (200, {"queue_id": "q", "events": []}),
-                               (200, {"events": [event]}), (200, {"messages": [{"id": 700, "sender_id": 21}]}), (418, {})]
+                               (200, {"events": [event, message_event(21, 760)]}), (200, {"messages": [{"id": 700, "sender_id": 21}]}), (418, {})]
         code, _, err = self.finish(self.launch(BOT))
         self.assertIn("418", err)
         self.assertEqual(self.calls("agentapi"), [
-            ["send-message", CONVERSATION, f"Zulip topic reply: {self.site}/#narrow/id/759"]])
+            ["send-message", CONVERSATION, f"Zulip topic reply: {self.site}/#narrow/id/759"], self.notice(760)])
 
     def test_cli_validates_arguments_and_context_before_enrollment(self):
         code, out, _ = self.finish(self.launch("--help", ANTIGRAVITY_CONVERSATION_ID=""))
@@ -171,12 +180,20 @@ class AntigravityAdapter(ScriptedZulip):
     def test_killed_adapter_releases_blocked_enrollment(self):
         owner = self.hold_enrollment()
         self.kill_and_check_helper(owner, int((self.work / "enrolling").read_text()))
+        owner.communicate(timeout=5)
 
         self.server.actions = [(418, {})]
         code, _, err = self.finish(self.launch(BOT))
         self.assertNotEqual(code, 0)
         self.assertIn("418", err)
         self.assertEqual(len(self.calls("zulip-enroll")), 2)
+
+    def test_interrupt_during_enrollment_reports_failure(self):
+        owner = self.hold_enrollment()
+        owner.send_signal(signal.SIGINT)
+        owner.communicate(timeout=6)
+        self.assertNotEqual(owner.returncode, 0)
+        self.assertEqual(self.server.seen, [])
 
     def test_failed_enrollment_releases_conversation(self):
         code, _, _ = self.finish(self.launch(BOT, ENROLL_STATUS="23"))
@@ -210,29 +227,101 @@ class AntigravityAdapter(ScriptedZulip):
         self.assertNotIn("sender-private-diagnostic", err)
         self.assertEqual(self.calls("agentapi"), [self.notice(101)])
 
-    @unittest.skipUnless(sys.platform == "darwin", "requires kqueue")
-    def test_darwin_helper_propagates_exit_with_stderr_closed(self):
-        helper = ADAPTER.with_name("zulip-darwin.py")
-        result = subprocess.run(["/bin/sh", "-c", 'exec 2>&-; exec "$@"', "sh",
-                                 sys.executable, helper, "run", str(os.getpid()), "0",
-                                 "/bin/sh", "-c", "sleep 0.2; exit 23"], timeout=5)
-        self.assertEqual(result.returncode, 23)
+    def test_enrollment_accepts_literal_name_and_inherits_input(self):
+        self.server.actions = [(418, {})]
+        owner = self.launch("--ponyhelp", READ_INPUT="yes", stdin=subprocess.PIPE)
+        out, err = owner.communicate(input="agent input", timeout=8)
+        self.assertIn("418", err)
+        self.assertEqual(out, "")
+        self.assertEqual((self.work / "enroll.input").read_text(), "agent input")
+        self.assertEqual(self.calls("zulip-enroll")[0][-1], "--ponyhelp")
 
-    @unittest.skipUnless(sys.platform == "darwin", "requires kqueue")
-    def test_darwin_timeout_kills_unresponsive_sender(self):
-        helper = ADAPTER.with_name("zulip-darwin.py")
-        sender = ("import os, signal; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
-                  "print(os.getpid(), flush=True); signal.pause()")
-        with subprocess.Popen([sys.executable, helper, "run", str(os.getpid()), "1",
-                               sys.executable, "-c", sender], stdout=subprocess.PIPE, text=True) as child:
-            try:
-                output, _ = child.communicate(timeout=8)
-            finally:
-                if child.poll() is None:
-                    child.terminate()
-                    child.wait(timeout=6)
-        self.assertNotEqual(child.returncode, 0)
-        self.assertFalse(process_running(int(output)))
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux shell helper")
+    def test_enrollment_shell_helper_without_shebang(self):
+        (self.work / "zulip-enroll").write_text('printf "%s\\n" "$PROFILE"\n')
+        self.server.actions = [(418, {})]
+        _, _, err = self.finish(self.launch(BOT))
+        self.assertIn("418", err)
+
+    def test_existing_flock_excludes_new_daemon(self):
+        import fcntl
+
+        directory = self.work / ".cache/zulip-mention-listener"
+        directory.mkdir(parents=True)
+        with (directory / f"agy-{CONVERSATION}.lock").open("wb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            code, _, err = self.finish(self.launch(BOT))
+            self.assertNotEqual(code, 0)
+            self.assertIn("already", err)
+            self.assertEqual(self.calls("zulip-enroll"), [])
+
+    def test_lock_ignores_case_and_resume_preserves_session_spelling(self):
+        original = CONVERSATION.upper()
+        owner = self.launch(BOT, ANTIGRAVITY_CONVERSATION_ID=original, HOLD_ENROLLMENT="1")
+        self.wait_file("enrolling")
+        _, _, err = self.finish(self.launch(BOT))
+        self.assertIn("already", err)
+        (self.work / "release").touch()
+        self.finish(owner)
+        self.finish(self.launch(BOT, ANTIGRAVITY_CONVERSATION_ID=original))
+        self.assertEqual(self.calls("zulip-enroll"), [
+            ["--session", "antigravity:" + original, "--", BOT],
+            ["--session", "antigravity:" + original, "--", BOT]])
+
+    def wait_file(self, name):
+        path = self.work / name
+        deadline = time.monotonic() + 7
+        while not path.exists():
+            self.assertLess(time.monotonic(), deadline, f"{name} did not appear")
+            time.sleep(0.02)
+        return path
+
+    def test_owner_group_death_stops_enrollment_descendants(self):
+        owner = self.launch(BOT, HOLD_ENROLLMENT="1", GRANDCHILD="zulip-enroll")
+        pid = int(self.wait_file("grandchild").read_text())
+        os.killpg(owner.pid, signal.SIGKILL)
+        owner.communicate(timeout=6)
+        self.wait_for_exit(pid)
+
+    def test_enrollment_closes_descendant_output_after_leader_exits(self):
+        self.server.actions = [(418, {})]
+        owner = self.launch(BOT, GRANDCHILD="zulip-enroll")
+        pid = int(self.wait_file("grandchild").read_text())
+        _, _, err = self.finish(owner)
+        self.assertIn("418", err)
+        self.wait_for_exit(pid)
+
+    def test_delivery_deadline_stops_before_next_notice(self):
+        self.server.actions = [(200, {"is_bot": True, "user_id": 21}), self.register("q"),
+                               (200, {"events": [message_event(20, 101), message_event(21, 102)]})]
+        start = time.monotonic()
+        owner = self.launch(BOT, HOLD_SEND="1", GRANDCHILD="agentapi")
+        pid = int(self.wait_file("grandchild").read_text())
+        _, err = owner.communicate(timeout=26)
+        self.assertGreaterEqual(time.monotonic() - start, 20)
+        self.assertEqual(owner.returncode, 1)
+        self.assertIn("confirm notice delivery", err)
+        self.assertEqual(self.calls("agentapi"), [self.notice(101)])
+        self.wait_for_exit(pid)
+
+    def test_signals_while_polling(self):
+        for sig in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+            with self.subTest(sig=sig):
+                polling = threading.Event()
+                release = threading.Event()
+
+                def blocked_poll():
+                    polling.set()
+                    release.wait(10)
+
+                self.server.actions = [(200, {"is_bot": True, "user_id": 21}), self.register("q"), blocked_poll]
+                owner = self.launch(BOT)
+                try:
+                    self.assertTrue(polling.wait(6))
+                    owner.send_signal(sig)
+                    self.assertEqual(owner.wait(timeout=5), 1)
+                finally:
+                    release.set()
 
     def test_killed_adapter_stops_a_blocked_sender(self):
         self.server.actions = [(200, {"is_bot": True, "user_id": 21}), self.register("q"),
@@ -248,6 +337,9 @@ class AntigravityAdapter(ScriptedZulip):
     def kill_and_check_helper(self, owner, pid):
         owner.kill()
         owner.wait(timeout=5)
+        self.wait_for_exit(pid)
+
+    def wait_for_exit(self, pid):
         deadline = time.monotonic() + 4
         while process_running(pid):
             self.assertLess(time.monotonic(), deadline, f"Process {pid} survived the adapter")
