@@ -230,6 +230,26 @@ class WindowsLaunchers(ScriptedZulip):
             self.assertEqual(json.loads((cwd / "deliveries").read_text()),
                              ["agentapi", "send-message", THREAD, "Zulip topic reply: " + self.site + "/#narrow/id/759"])
 
+    def test_agy_from_drive_root(self):
+        with tempfile.TemporaryDirectory(prefix="Windows 雪 ") as work:
+            home = Path(work)
+            env = self.agy_fixture(home)
+            helper = self.agy.with_name("zulip-enroll.py")
+            helper.write_text("import os, sys\nfrom pathlib import Path\n"
+                              "path = Path(os.environ['USERPROFILE']) / 'fixture.zuliprc'\n"
+                              "sys.stdout.buffer.write((str(path) + '\\n').encode('utf-8'))\n")
+            delivered = home / "delivery"
+            (home / "agy.py").write_text("import os, sys\nfrom pathlib import Path\n"
+                                         "Path(os.environ['USERPROFILE'], 'delivery').write_text(sys.argv[-1])\n"
+                                         "sys.exit(1)\n")
+            self.server.actions = [(200, {"is_bot": True, "user_id": 21}),
+                                   (200, {"queue_id": "q", "last_event_id": -1}),
+                                   (200, {"events": [message_event(message_id=762)]})]
+            result = subprocess.run([self.agy, "Bot"], env=env, cwd=home.anchor,
+                                    capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertEqual(delivered.read_text(), f"Zulip mention: {self.site}/#narrow/id/762")
+
     def test_agy_forwards_two_notices_in_order(self):
         with tempfile.TemporaryDirectory() as work:
             home = Path(work)
@@ -286,6 +306,19 @@ class WindowsLaunchers(ScriptedZulip):
             result = subprocess.run(start + ["Bot"], env=env, cwd=work, capture_output=True, timeout=10)
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertIn(b"agy.exe", result.stderr)
+
+    def test_agy_rejects_file_as_lock_directory(self):
+        with tempfile.TemporaryDirectory() as work:
+            home = Path(work)
+            env = self.agy_fixture(home)
+            directory = home / ".cache/zulip-mention-listener"
+            directory.parent.mkdir()
+            directory.write_bytes(b"existing")
+            result = subprocess.run([self.agy, "Bot"], env=env, cwd=work,
+                                    capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("Cannot open the conversation lock directory.", result.stderr)
+            self.assertEqual(directory.read_bytes(), b"existing")
 
     def test_agy_honors_existing_windows_lock(self):
         import msvcrt

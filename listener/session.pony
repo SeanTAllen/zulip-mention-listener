@@ -60,7 +60,7 @@ type _Endpoint is
 
 actor _Session
   let _env: Env
-  let _binding: (_ClaudeBinding | None)
+  let _selection: (_BindingSelection | None)
   var _path: String
   let _alternate: (String | None)
   let _auth: FileAuth
@@ -84,7 +84,7 @@ actor _Session
     env: Env,
     path: String,
     monitor: Bool,
-    binding: (_ClaudeBinding | None) = None,
+    selection: (_BindingSelection | None) = None,
     credit: Bool = false,
     agy: (_Agy | None) = None,
     alternate: (String | None) = None)
@@ -92,7 +92,7 @@ actor _Session
     _alternate = alternate
     _agy = agy
     _credit = credit
-    _binding = binding
+    _selection = selection
     _env = env
     _auth = FileAuth(env.root)
     _path = path
@@ -158,7 +158,8 @@ actor _Session
       match endpoint
       | _Poll | let h: _History => true
       else false end
-    (let status, let body) = _Transport(profile, target, form, read_bad_request)
+    (let status, let body) =
+      _Transport(profile, target, form, read_bad_request, _selection)
     if _changed() then return end
     match \exhaustive\ status
     | _Interrupted => _retry()
@@ -203,7 +204,7 @@ actor _Session
               let warning: String =
                 "Zulip mention listener lost its event queue. " +
                 "Check Zulip for missed messages."
-              if _agy is None then _Output.notice(warning)
+              if _agy is None then _notice(warning)
               else _Output.status(warning) end
               step()
             else _later(wait) end
@@ -324,7 +325,12 @@ actor _Session
     end
     // The worker grants the next byte after Codex acknowledges this notice.
     if _credit and (@getchar() != '+') then error end
-    _Output.notice(line)
+    _notice(line)
+
+  fun _notice(line: String) =>
+    match _selection
+    | let selected: _BindingSelection => selected.notice(line)
+    else _Output.notice(line) end
 
   fun ref _finish_history(h: _History) =>
     _cursor = h.event_id
@@ -381,10 +387,10 @@ actor _Session
     _later(_backoff.retry(minimum))
 
   fun _changed(): Bool =>
-    match _binding
-    | let b: _ClaudeBinding if @zml_bind_changed() != 0 =>
+    match _selection
+    | let s: _BindingSelection if s.changed(_BindingBuffer()) =>
       _timers.dispose()
-      b.select_session()
+      s.controller.select_session()
       true
     else false end
 
@@ -392,7 +398,7 @@ actor _Session
     if not _changed() then _later(seconds) end
 
   fun _later(seconds: F64) =>
-    if (_binding isnt None) and (seconds > 0.25) then
+    if (_selection isnt None) and (seconds > 0.25) then
       _timers(Timer(recover iso _Wake(this, seconds - 0.25) end, 250_000_000))
       return
     end
@@ -400,11 +406,11 @@ actor _Session
 
   fun _fail(message: String) =>
     _timers.dispose()
-    match _binding
-    | let b: _ClaudeBinding =>
+    match _selection
+    | let s: _BindingSelection =>
       _Output.status(message)
-      _Output.notice("Zulip mention listener stopped. " + message)
-      b.wait_for_switch()
+      _notice("Zulip mention listener stopped. " + message)
+      s.controller.wait_for_switch()
     else _Stop(_env, message, _monitor) end
 
 class _Wake is TimerNotify
@@ -495,15 +501,25 @@ actor _ClaudeBinding
   let _sessions: String
   let _alternate: (String | None)
   let _timers: Timers = Timers
+  let _file: _BindingFile
+  var _selected: (_BindingSelection | None) = None
 
-  new create(env: Env, sessions: String, alternate: (String | None)) =>
+  new create(
+    env: Env,
+    sessions: String,
+    alternate: (String | None),
+    file: _BindingFile)
+  =>
+    _file = file
     _alternate = alternate
     _env = env
     _sessions = sessions
     select_session()
 
   be select_session() =>
-    let digest = String.copy_cstring(@zml_bind_select())
+    let selected = _file.select(this)
+    _selected = selected
+    let digest = selected.digest
     if digest.size() == 0 then wait_for_switch()
     else
       let suffix: String = digest + "/zuliprc"
@@ -512,15 +528,20 @@ actor _ClaudeBinding
         | let s: String => s + suffix
         end
       _Session(
-        _env, _sessions + suffix, true, this where alternate = alternate)
+        _env,
+        _sessions + suffix,
+        true,
+        selected where alternate = alternate)
     end
 
   be wait_for_switch() =>
     _timers(Timer(recover iso _BindingWake(this) end, 250_000_000))
 
   be check() =>
-    if @zml_bind_changed() != 0 then select_session()
-    else wait_for_switch() end
+    match _selected
+    | let s: _BindingSelection if not s.changed(_BindingBuffer()) =>
+      wait_for_switch()
+    else select_session() end
 
 class _BindingWake is TimerNotify
   let _binding: _ClaudeBinding
