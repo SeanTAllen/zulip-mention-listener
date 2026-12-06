@@ -1,7 +1,9 @@
 import json
 import os
 from pathlib import Path
+from contextlib import nullcontext
 import select
+import shlex
 import shutil
 import signal
 import socket
@@ -42,8 +44,11 @@ def fake_program():
     if any("realm.example" in arg for arg in args):
         record("notice-in-argv", program)
     if program == "zulip-mention-listener":
-        if args[0] == "--codex-worker":
-            record_process("observer")
+        if args[0] != "--codex":
+            if args[0] == "--codex-guard":
+                record_process("guardian")
+            if args[0] == "--codex-worker":
+                record_process("observer")
             os.execv(EXECUTABLE, [sys.argv[0], *args])
         record_process("listener")
         for line in json.loads(Path("lines").read_text()):
@@ -54,6 +59,9 @@ def fake_program():
             sys.exit(1)
         signal.pause()
     elif args[0] == "app-server":
+        if Path("check-stderr").exists():
+            # Imports can reuse descriptor 2 after Python initializes its streams.
+            record("closed-stderr", sys.__stderr__ is None)
         if Path("spawn-grandchild").exists() and os.fork() == 0:
             signal.alarm(90)
             signal.signal(signal.SIGTERM, signal.SIG_IGN)
@@ -62,10 +70,33 @@ def fake_program():
             os._exit(0)
         if Path("resist-term").exists():
             signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        if Path("hold-startup").exists():
+            record_process("server")
+            signal.pause()
         with socket.socket(socket.AF_UNIX) as server:
             server.bind(args[args.index("--listen") + 1].removeprefix("unix://"))
             server.listen()
             record_process("server")
+            if Path("fill-stderr").exists():
+                if os.fork() == 0:
+                    os.set_blocking(2, False)
+                    try:
+                        while True:
+                            os.write(2, b"x" * 4096)
+                    except BlockingIOError:
+                        Path("stderr-blocked").touch()
+                    finally:
+                        os.set_blocking(2, True)
+                    signal.pause()
+                    os._exit(0)
+                while not Path("stderr-blocked").exists():
+                    time.sleep(0.01)
+            if "EXTRA_FD" in os.environ:
+                try:
+                    extra = os.fstat(int(os.environ["EXTRA_FD"]))
+                except OSError:
+                    extra = None
+                record("inherited", extra is not None and os.path.samestat(extra, Path("extra").stat()))
             connection, _ = server.accept()
             observer = Observer(connection)
             try:
@@ -149,10 +180,7 @@ class CodexLauncher(unittest.TestCase):
         directory = self.work / "bin"
         directory.mkdir()
         self.launcher = directory / "zulip-codex"
-        for name in ("zulip-codex", "zulip-codex-worker"):
-            shutil.copy2(BIN / name, directory)
-        if sys.platform == "darwin":
-            shutil.copy2(BIN / "zulip-darwin.py", directory)
+        shutil.copy2(BIN / "zulip-codex", self.launcher)
         for name in ("codex", "zulip-mention-listener"):
             fake = directory / name
             fake.write_text(
@@ -182,16 +210,25 @@ class CodexLauncher(unittest.TestCase):
         self.wait_for(lambda: (self.work / name).exists(), name)
         return self.record(name)
 
-    def launch(self, args=(), events=(), lines=(), flags=()):
+    def launch(self, args=(), events=(), lines=(), flags=(), block_term=False, restore_signals=True, stderr=None, pass_fds=(),
+               close_stderr=False):
         for flag in flags:
             (self.work / flag).touch()
         (self.work / "events").write_text(json.dumps(events))
         (self.work / "lines").write_text(json.dumps(lines))
-        with (self.work / "stderr").open("w") as err:
+        def before_exec():
+            if block_term:
+                signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+            if close_stderr:
+                os.close(2)
+
+        (self.work / "stderr").touch()
+        with (nullcontext(stderr) if stderr is not None else (self.work / "stderr").open("w")) as err:
             self.child = subprocess.Popen(
                 [self.launcher, *args], cwd=self.work, env=self.env,
-                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err,
-                start_new_session=True, umask=0o027,
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err, pass_fds=pass_fds,
+                start_new_session=True, umask=0o027, restore_signals=restore_signals,
+                preexec_fn=before_exec if block_term or close_stderr else None,
             )
         self.addCleanup(self.stop_children)
 
@@ -202,7 +239,7 @@ class CodexLauncher(unittest.TestCase):
         if server.exists():
             group = self.record("server")["group"]
             directory = Path(self.endpoint().removeprefix("unix://")).parent
-            deadline = time.monotonic() + 1
+            deadline = time.monotonic() + 4
             while directory.exists() and time.monotonic() < deadline:
                 time.sleep(0.02)
             if directory.exists() and group != os.getpgrp():
@@ -286,7 +323,7 @@ class CodexLauncher(unittest.TestCase):
     def test_cli(self):
         for args, valid in ((["--help"], True), (["resume"], False),
                             (["resume", "latest"], False), ([THREAD], False),
-                            (["resume", THREAD, "prompt"], False)):
+                            (["resume", THREAD, "prompt"], False), (["--ponyhelp"], False)):
             with self.subTest(args=args):
                 run = subprocess.run([self.launcher, *args], cwd=self.work, env=self.env,
                                      capture_output=True, text=True, timeout=3)
@@ -314,13 +351,72 @@ class CodexLauncher(unittest.TestCase):
         self.assertNotEqual(self.assert_request(2, second_notice), first_id)
         self.assertFalse((self.work / "queue-cli").exists())
         self.assertFalse((self.work / "notice-in-argv").exists())
-        self.assertIn(warning, self.stderr())
+        self.wait_for(lambda: warning in self.stderr(), "profile warning on stderr")
         (self.work / "exit-tui").touch()
         self.assertEqual(self.child.wait(timeout=5), 23)
         self.assert_shutdown()
 
+    def test_start_with_closed_stderr(self):
+        self.launch(flags=["check-stderr"], close_stderr=True)
+        self.await_file("tui")
+        self.assertTrue(self.record("closed-stderr"))
+        (self.work / "exit-tui").touch()
+        self.assertEqual(self.child.wait(timeout=5), 23)
+        self.assert_shutdown()
+
+    def test_stderr_backpressure_does_not_block_ready(self):
+        read_fd, write_fd = os.pipe()
+        self.addCleanup(os.close, read_fd)
+        self.addCleanup(os.close, write_fd)
+        os.set_blocking(write_fd, False)
+        try:
+            while True:
+                os.write(write_fd, b"x" * 4096)
+        except BlockingIOError:
+            pass
+        finally:
+            os.set_blocking(write_fd, True)
+        self.launch(flags=["fill-stderr"], stderr=write_fd)
+        self.await_file("tui")
+        self.assertTrue((self.work / "stderr-blocked").exists())
+        self.child.kill()
+        self.child.wait(timeout=3)
+        self.assert_shutdown()
+
+    def test_background_server_drops_unrelated_descriptors(self):
+        with (self.work / "extra").open("w") as extra:
+            self.env["EXTRA_FD"] = str(extra.fileno())
+            self.launch(pass_fds=(extra.fileno(),))
+            self.await_file("tui")
+            self.assertFalse(self.await_file("inherited"))
+
+    def test_terminal_inherits_signal_state(self):
+        program = self.launcher.parent / "codex"
+        program.rename(program.with_suffix(".py"))
+        source = self.work / "terminal.c"
+        source.write_text(
+            "#include <signal.h>\n#include <stdio.h>\n#include <string.h>\n#include <unistd.h>\n"
+            "int main(int argc, char **argv) {\n"
+            " if (argc > 1 && strcmp(argv[1], \"app-server\") == 0) {\n"
+            "   argv[0] = \"real-codex/codex\"; execv(argv[0], argv); return 1; }\n"
+            " struct sigaction action; sigset_t mask;\n"
+            " if (sigaction(SIGPIPE, NULL, &action) || sigprocmask(SIG_BLOCK, NULL, &mask)) return 1;\n"
+            " FILE *f = fopen(\"terminal-signals\", \"w\"); if (!f) return 1;\n"
+            " fprintf(f, \"%d %d\", action.sa_handler == SIG_IGN, sigismember(&mask, SIGTERM));\n"
+            " return fclose(f); }\n")
+        fake_dir = self.work / "real-codex"
+        fake_dir.mkdir()
+        program.with_suffix(".py").rename(fake_dir / "codex")
+        subprocess.run([*shlex.split(os.environ.get("CC", "cc")), str(source), "-o", str(program)], check=True)
+        for restore, ignored in ((True, 0), (False, 1)):
+            with self.subTest(restore=restore):
+                self.launch(block_term=True, restore_signals=restore)
+                self.assertEqual(self.child.wait(timeout=8), 0, self.stderr())
+                self.assertEqual((self.work / "terminal-signals").read_text(), f"{ignored} 1")
+                self.assert_shutdown()
+
     def test_killed_resume_stops_blocked_queue_and_listener(self):
-        self.launch(["resume", THREAD], events=[started(OTHER), status(OTHER, "active"),
+        self.launch(["resume", THREAD.upper()], events=[started(OTHER), status(OTHER, "active"),
                     status(THREAD, "active")], lines=["Zulip mention: https://realm.example/#narrow/id/9"],
                     flags=["block-queue", "resist-term"])
         tui = self.await_file("tui")
@@ -332,7 +428,23 @@ class CodexLauncher(unittest.TestCase):
         self.child.wait(timeout=5)
         self.assert_shutdown()
 
-    @unittest.skipUnless(sys.platform == "darwin", "requires Darwin supervisor")
+    def test_owner_killed_before_socket_ready(self):
+        self.launch(flags=["spawn-grandchild", "hold-startup"])
+        self.await_file("server")
+        self.await_file("grandchild")
+        self.child.kill()
+        self.child.wait(timeout=3)
+        self.assert_shutdown()
+        self.assertFalse((self.work / "tui").exists())
+
+    def test_guardian_termination_stops_private_group(self):
+        self.launch(flags=["spawn-grandchild"], block_term=True)
+        self.await_file("tui")
+        self.await_file("grandchild")
+        os.kill(self.await_file("guardian")["pid"], signal.SIGTERM)
+        self.assert_shutdown()
+        self.assertIsNone(self.child.poll())
+
     def test_killed_worker_stops_private_server(self):
         self.launch(events=[started()], flags=["spawn-grandchild"])
         self.await_file("listener")

@@ -13,7 +13,7 @@
 #include <fcntl.h>
 #include <io.h>
 #include <sys/stat.h>
-#include <windows.h>
+#include "../launch/windows_spawn.h"
 
 static BOOL WINAPI stop_agy(DWORD event)
 {
@@ -154,8 +154,11 @@ int zml_group_spawn(const char *path, char *const argv[], int quiet)
 #ifdef __APPLE__
   flags |= POSIX_SPAWN_CLOEXEC_DEFAULT;
   if (!quiet) {
-    for (int fd = 0; !err && fd <= 2; fd++)
-      if (fcntl(fd, F_GETFD) != -1) err = posix_spawn_file_actions_addinherit_np(&io, fd);
+    for (int fd = 0; !err && fd <= 2; fd++) {
+      int status = fcntl(fd, F_GETFD);
+      if (status >= 0 && !(status & FD_CLOEXEC))
+        err = posix_spawn_file_actions_addinherit_np(&io, fd);
+    }
   }
 #endif
   if (!err) err = posix_spawnattr_setflags(&attr, flags);
@@ -172,6 +175,38 @@ int zml_group_spawn(const char *path, char *const argv[], int quiet)
   return (int)pid;
 }
 
+static int guard_pipe[2] = {-1, -1};
+
+static void interrupt_guard(int sig)
+{
+  int saved = errno;
+  char byte = (char)sig;
+  ssize_t result;
+  do { result = write(guard_pipe[1], &byte, 1); } while (result < 0 && errno == EINTR);
+  errno = saved;
+}
+
+int zml_guard_signals(void)
+{
+  if (pipe(guard_pipe) < 0) return -1;
+  for (int i = 0; i < 2; ++i)
+    if (fcntl(guard_pipe[i], F_SETFD, FD_CLOEXEC) < 0 ||
+        fcntl(guard_pipe[i], F_SETFL, O_NONBLOCK) < 0) return -1;
+  struct sigaction action = {0};
+  action.sa_handler = interrupt_guard;
+  sigemptyset(&action.sa_mask);
+  if (sigaction(SIGHUP, &action, NULL) < 0 ||
+      sigaction(SIGINT, &action, NULL) < 0 ||
+      sigaction(SIGTERM, &action, NULL) < 0) return -1;
+  sigset_t signals;
+  sigemptyset(&signals);
+  sigaddset(&signals, SIGHUP);
+  sigaddset(&signals, SIGINT);
+  sigaddset(&signals, SIGTERM);
+  if (sigprocmask(SIG_UNBLOCK, &signals, NULL) < 0) return -1;
+  return signal(SIGCHLD, SIG_DFL) == SIG_ERR ? -1 : 0;
+}
+
 int zml_wait_owner_or_child(int owner, int pid, int timeout_ms)
 {
   int result = -1;
@@ -179,13 +214,18 @@ int zml_wait_owner_or_child(int owner, int pid, int timeout_ms)
 #ifdef __APPLE__
   int queue = kqueue();
   if (queue < 0) return -1;
-  struct kevent subscriptions[2], event;
+  struct kevent subscriptions[3], event;
+  int count = 2;
+  if (guard_pipe[0] >= 0) {
+    EV_SET(&subscriptions[2], (uintptr_t)guard_pipe[0], EVFILT_READ, EV_ADD, 0, 0, NULL);
+    count++;
+  }
   EV_SET(&subscriptions[0], (uintptr_t)owner, EVFILT_PROC, EV_ADD, NOTE_EXIT, 0, NULL);
   EV_SET(&subscriptions[1], (uintptr_t)pid, EVFILT_PROC, EV_ADD, NOTE_EXIT, 0, NULL);
   struct timespec deadline = {timeout_ms / 1000, (timeout_ms % 1000) * 1000000L};
-  if (kevent(queue, subscriptions, 2, NULL, 0, NULL) == 0 && getppid() == owner) {
+  if (kevent(queue, subscriptions, count, NULL, 0, NULL) == 0 && getppid() == owner) {
     int n = kevent(queue, NULL, 0, &event, 1, timeout_ms < 0 ? NULL : &deadline);
-    if (n == 1 && !(event.flags & EV_ERROR) && event.ident == (uintptr_t)pid)
+    if (n == 1 && !(event.flags & EV_ERROR) && event.filter == EVFILT_PROC && event.ident == (uintptr_t)pid)
       result = 1;
   } else if (errno == ESRCH && getppid() == owner) {
     /* kqueue may reject a process that exited before registration. */
@@ -195,12 +235,13 @@ int zml_wait_owner_or_child(int owner, int pid, int timeout_ms)
   }
   close(queue);
 #else
-  struct pollfd fds[2] = {
+  struct pollfd fds[3] = {
     {(int)syscall(SYS_pidfd_open, owner, 0), POLLIN, 0},
-    {(int)syscall(SYS_pidfd_open, pid, 0), POLLIN, 0}
+    {(int)syscall(SYS_pidfd_open, pid, 0), POLLIN, 0},
+    {guard_pipe[0], POLLIN, 0}
   };
   if (fds[0].fd >= 0 && fds[1].fd >= 0 && getppid() == owner &&
-      poll(fds, 2, timeout_ms) > 0 && fds[1].revents == POLLIN && !fds[0].revents)
+      poll(fds, 3, timeout_ms) > 0 && fds[1].revents == POLLIN && !fds[0].revents && !fds[2].revents)
     result = 1;
   if (fds[0].fd >= 0) close(fds[0].fd);
   if (fds[1].fd >= 0) close(fds[1].fd);
@@ -217,6 +258,11 @@ int zml_child_status(int pid)
   return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 }
 
+void zml_group_term(int pid)
+{
+  kill(-pid, SIGTERM);
+}
+
 int zml_group_reap(int pid)
 {
   /* SIGCHLD has its default disposition. No other code reaps this leader. */
@@ -226,17 +272,6 @@ int zml_group_reap(int pid)
 #endif
 
 #ifdef _WIN32
-static wchar_t *wide(const char *text)
-{
-  int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, NULL, 0);
-  if (!size) return NULL;
-  wchar_t *out = calloc((size_t)size, sizeof(*out));
-  if (out && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, out, size))
-    return out;
-  free(out);
-  return NULL;
-}
-
 int zml_win_run(const char *path, const char *line, DWORD owner,
                 uintptr_t input, DWORD timeout_ms)
 {
@@ -269,23 +304,18 @@ int zml_win_run(const char *path, const char *line, DWORD owner,
                          &si.hStdInput, 0, TRUE, DUPLICATE_SAME_ACCESS)) return 1;
     si.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
     si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
-    if (!SetHandleInformation(si.hStdOutput, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) ||
-        !SetHandleInformation(si.hStdError, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT))
-      return 1;
   }
-  wchar_t *exe = wide(path), *cmd = wide(line);
-  PROCESS_INFORMATION info = {0};
-  BOOL ok = exe && cmd && CreateProcessW(exe, cmd, NULL, NULL, TRUE, 0,
-                                         NULL, NULL, &si, &info);
+  wchar_t *exe = zml_windows_wide(path), *cmd = zml_windows_wide(line);
+  HANDLE child = exe && cmd ? zml_windows_spawn(exe, cmd, 0, si.hStdInput,
+                                                 si.hStdOutput, si.hStdError) : NULL;
   free(exe);
   free(cmd);
-  if (!ok) return 1;
-  CloseHandle(info.hThread);
-  HANDLE handles[] = {parent, info.hProcess};
+  if (!child) return 1;
+  HANDLE handles[] = {parent, child};
   DWORD status = 1;
   if (WaitForMultipleObjects(2, handles, FALSE, timeout_ms) == WAIT_OBJECT_0 + 1)
-    GetExitCodeProcess(info.hProcess, &status);
-  CloseHandle(info.hProcess);
+    GetExitCodeProcess(child, &status);
+  CloseHandle(child);
   CloseHandle(parent);
   CloseHandle(null);
   return (int)status;

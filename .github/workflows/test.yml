@@ -23,7 +23,7 @@ jobs:
           version=$(gh api repos/ponylang/ponyc/releases/latest --jq .tag_name)
           sh .ci-scripts/install-ponyc.sh release "$version"
           echo "$HOME/.local/share/ponyup/bin" >> "$GITHUB_PATH"
-      - run: shellcheck bin/zulip-agy bin/zulip-codex bin/zulip-codex-worker tests/acceptance.sh tests/realm/realm.sh
+      - run: shellcheck tests/acceptance.sh tests/realm/realm.sh
       - name: Install the enrollment helper
         working-directory: ${{ runner.temp }}
         run: |
@@ -43,7 +43,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: zulip-mention-listener
-          path: bin/zulip-mention-listener
+          path: |
+            bin/zulip-mention-listener
+            bin/zulip-codex
+            bin/zulip-agy
           if-no-files-found: error
 
   acceptance:
@@ -56,7 +59,7 @@ jobs:
         with:
           name: zulip-mention-listener
           path: bin
-      - run: chmod +x bin/zulip-mention-listener
+      - run: chmod +x bin/zulip-mention-listener bin/zulip-codex bin/zulip-agy
       - run: npm install --global @anthropic-ai/claude-code@2.1.333
       - run: claude plugin validate --strict .
       - name: Resolve the test realm on loopback
@@ -75,7 +78,7 @@ jobs:
           path: bin
       - name: Install the Codex test clients
         run: |
-          chmod +x bin/zulip-mention-listener
+          chmod +x bin/zulip-mention-listener bin/zulip-codex bin/zulip-agy
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 https://github.com/openai/codex/releases/download/rust-v0.171.0/codex-package-x86_64-unknown-linux-musl.tar.gz -o codex.tar.gz
           echo '8391d67757496bfd14893eca6cbf0c96994bf2627566ff1f018f70600c9ef6b3  codex.tar.gz' | sha256sum --check
@@ -121,7 +124,7 @@ jobs:
           echo "$RUNNER_TEMP/agy-bin" >> "$GITHUB_PATH"
       - name: Test two Antigravity conversations against Zulip
         run: |
-          chmod +x bin/zulip-mention-listener
+          chmod +x bin/zulip-mention-listener bin/zulip-codex bin/zulip-agy
           echo '127.0.0.1 localhost.localdomain' | sudo tee -a /etc/hosts
           fixture=$(tests/realm/realm.sh up)
           trap 'tests/realm/realm.sh down "$fixture"' EXIT

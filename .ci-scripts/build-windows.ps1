@@ -11,10 +11,10 @@ ponyup update ponyc $Channel $Version
 ponyc --version
 
 $deps = Join-Path $env:RUNNER_TEMP "listener-deps/$Architecture-windows"
-New-Item -Type Directory -Force build, build/package | Out-Null
+New-Item -Type Directory -Force build/native, build/package | Out-Null
 $sources = (Get-ChildItem native/*.c).FullName
-cl /nologo /std:c11 /O2 /MD /D_CRT_SECURE_NO_WARNINGS "/I$deps/include" "/I$deps/include/libxml2" /c $sources /Fobuild\
-lib /nologo /out:build/zml.lib (Get-ChildItem build/*.obj).FullName
+cl /nologo /std:c11 /O2 /MD /D_CRT_SECURE_NO_WARNINGS "/I$deps/include" "/I$deps/include/libxml2" /c $sources /Fobuild/native/
+lib /nologo /out:build/zml.lib ($sources | ForEach-Object { "build/native/$([IO.Path]::GetFileNameWithoutExtension($_)).obj" })
 
 # Match vcpkg import libraries to the names in Pony's link directives.
 foreach ($library in 'curl','ssl','crypto','xml2') {
@@ -29,7 +29,8 @@ $env:PATH = "$deps/bin;$env:PATH"
 & ./build/listener-tests.exe
 ponyc @flags -o build/package -b zulip-mention-listener cmd
 mt.exe -nologo -manifest windows/utf8.manifest "-outputresource:build/package/zulip-mention-listener.exe;#1"
-cl /nologo /W4 /WX /O2 /MT windows/launcher.c /Fobuild/launcher.obj /Febuild/package/zulip-codex.exe
+cl /nologo /W4 /WX /O2 /MT launch/windows.c /Fobuild/entry.obj /Febuild/package/zulip-codex.exe
+cl /nologo /W4 /WX /O2 /MT tests/windows_fixture.c /Fobuild/fixture.obj /Febuild/fixture.exe
 Copy-Item build/package/zulip-codex.exe build/package/zulip-agy.exe
 Copy-Item "$deps/bin/*.dll" build/package/
 $machine = if ($Architecture -eq 'arm64') { 'AA64' } else { '8664' }
