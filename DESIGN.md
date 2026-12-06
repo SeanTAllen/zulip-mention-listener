@@ -2,6 +2,27 @@
 
 The executable starts in `cmd/`. The Pony code in `listener/` reads the profile, manages the Zulip queue, and checks each event for a mention or a topic reply. The C code in `native/` calls libcurl for HTTPS requests and passes HTML start and end tags from the libxml2 SAX parser to Pony. A separate thread in the C code detects when the monitor's output pipe closes during a blocking call.
 
+## What the archives contain
+
+Each x64 and arm64 archive has the same four commands. The listener contains the Pony runtime and application code. The other three executables start that same program in Codex, Antigravity or enrollment mode. They capture literal arguments before the Pony runtime consumes its own flags. On Unix they also record whether the caller ignores `SIGPIPE`. On Windows they preserve the console and establish the process job before they start the listener.
+
+| File or dependency | Operation and reason it remains |
+| --- | --- |
+| `.claude-plugin/plugin.json`, `hooks/hooks.json`, `monitors/monitors.json` | Claude Code reads the plugin identity, session hook configuration and persistent monitor command before it starts Pony. The monitor format takes a shell command. The shell expands the installation path and replaces itself with the listener. The Windows plugin uses Git Bash for that command. |
+| `bin/zulip-listener.ps1` (Windows) | The optional PowerShell profile defines functions in the current shell. They distinguish an interactive invocation from a pipeline and preserve the caller’s arguments. A child executable cannot install functions or change the path in its parent shell. |
+| `LICENSE` | Supplies the terms for distributing this project. |
+| Claude Code, Codex or Antigravity CLI | The selected host owns the session. Claude starts the monitor, Codex accepts notices on its private app server, and Antigravity delivers a system notification through its agent API. A separate Pony process cannot insert a turn into the host on its own. |
+| OpenSSH `ssh` and `ssh-keygen` | Enrollment uses the configured SSH client for interactive registration and the pinned broker connection. The key utility creates the Ed25519 key and derives its public key. A replacement would have to implement the user's SSH configuration, interactive authentication, host checks and key format. A listener started with an existing profile goes straight to Zulip. |
+| libcurl, OpenSSL and libxml2 | Libcurl performs verified HTTPS and connects the Codex worker to a private Unix or loopback socket. Pony handles the WebSocket protocol. OpenSSL supplies cryptographic digests and TLS operations. Libxml2 parses rendered HTML. The next section describes the proxy, trust and parser behavior a replacement would need. |
+
+**Linux.** The four ELF files link statically. The archive needs no shared-library loader. The kernel supplies sockets, process-group control, file locks and process observation. HTTPS uses the installed CA certificates or a configured CA bundle. The launchers use Linux 5.3 or later for process file descriptors.
+
+**macOS.** The entries use `libSystem`. The listener also uses the system libcurl and libxml2. The build links its OpenSSL libraries statically. These system libraries and the platform trust settings come with macOS. Homebrew supplies build tools for maintainers.
+
+**Windows.** The release bundles `libcurl.dll`, `libssl-3-<arch>.dll`, `libcrypto-3-<arch>.dll`, `libxml2.dll`, `libz.dll` and `vcruntime140.dll`. Libcurl imports zlib for compression. The Microsoft runtime supplies functions that the compiled listener and libraries import. Removing either dependency would require rebuilding the libraries that import it. Windows supplies the Universal CRT and APIs for networking, certificates, process jobs, console I/O and file permissions. The embedded UTF-8 manifest selects the code page before the listener starts.
+
+The native adapters also watch the output pipe while HTTPS blocks, check process identity, lock binding records and write a complete notice under the same lock. The enrollment store checks directory ownership and access controls and replaces private files under lock. Ordinary buffered writes and path-based permission checks cannot preserve those guarantees across processes. The launcher adapters use process groups, process handles and Windows jobs so forced termination also stops descendants. The following sections describe the policy that Pony applies to those operations.
+
 ## HTTPS and HTML
 
 Pony selects the HTTPS proxy and CA settings for each request. A profile CA file replaces the default CA file and clears the CA directory. Without a profile CA, a nonempty `SSL_CERT_FILE` replaces the default file and a nonempty `SSL_CERT_DIR` replaces the default directory. Libcurl keeps its default for each setting the environment leaves empty or unset. On Windows, the listener requests the native CA store when the profile supplies no CA file and both environment settings are empty or unset.

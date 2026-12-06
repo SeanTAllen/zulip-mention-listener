@@ -121,6 +121,10 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
         run: python .ci-scripts/package-listener.py "$TARGET" "$VERSION"
+      - name: Check Windows archive dependencies
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: python tests/check_windows_dlls.py (Get-Item dist/*.zip).FullName
       - name: Download the previous enrollment client
         shell: bash
         run: python .ci-scripts/download-legacy-enrollment.py

@@ -15,9 +15,11 @@ tar -xzf zulip-mention-listener-X.Y.Z-linux-x64-musl.tar.gz
 
 Use the absolute path to the extracted `zulip-mention-listener` directory in the [session instructions](#start-listening). When upgrading from 0.1.0, extract the new archive into a fresh directory and point your session there. If you are installing 0.1.0 itself, follow the [0.1.0 instructions](https://github.com/SeanTAllen/zulip-mention-listener/blob/0.1.0/README.md#download-a-listener-build).
 
-For an unreleased build, download the artifact for your platform from a successful [main branch build](https://github.com/SeanTAllen/zulip-mention-listener/actions/workflows/build.yml?query=branch%3Amain+event%3Apush+is%3Asuccess). Extract the platform archive inside that artifact as described above.
+For an unreleased build, sign in to GitHub and select a merged pull request for the change you want. Download its successful [pull request build](https://github.com/SeanTAllen/zulip-mention-listener/actions/workflows/build.yml?query=event%3Apull_request+is%3Asuccess) artifact for your platform. Extract the platform archive inside that artifact as described above.
 
 The Linux executable links musl and its native libraries statically. HTTPS still requires trusted CA certificates. Use `SSL_CERT_FILE` to select your system's CA bundle if the listener cannot find it. Both macOS builds target macOS 15 or later. The Windows build requires Windows 11 or Windows Server 2022 or later.
+
+For builds after 0.2.0, install the agent you want to use. For enrollment, install OpenSSH and get the registration address from your service administrator. With an existing bot profile, you can run the listener directly. The archive supplies the launchers and enrollment client. On macOS, the launchers use the libraries included with the OS. Keep the Windows DLLs beside the executables. The [runtime inventory](DESIGN.md#what-the-archives-contain) lists the files and their roles.
 
 CI builds the downloadable executables with the latest stable ponyc release from GitHub. CI artifact names include the compiler version. Release asset names include the listener version. At 08:37 UTC each day, CI tests the same targets with the latest ponyc nightly available for each platform. Each job runs PonyTest and checks the extracted archive. See the [release process](RELEASE_PROCESS.md) to cut a release.
 
@@ -50,7 +52,7 @@ Follow a topic with the session bot to receive ordinary replies before the bot p
 
 ### Set up enrollment
 
-Builds after 0.2.0 include `bin/zulip-enroll` (`bin/zulip-enroll.exe` on Windows). Put the extracted `bin` directory on your path or use the absolute path to the command. For 0.2.0 and earlier, use the enrollment helper supplied by your service. To try packaged enrollment before the next release, use a [main branch build](#download-a-listener-build). On Linux, use kernel 5.3 or later. Install OpenSSH with both `ssh` and `ssh-keygen` on your path.
+Builds after 0.2.0 include `bin/zulip-enroll` (`bin/zulip-enroll.exe` on Windows). Put the extracted `bin` directory on your path or use the absolute path to the command. For 0.2.0 and earlier, use the enrollment helper supplied by your service. To try packaged enrollment before the next release, use an [unreleased build](#download-a-listener-build). On Linux, use kernel 5.3 or later. Install OpenSSH with both `ssh` and `ssh-keygen` on your path.
 
 For a new environment, obtain an SSH login to a server that provides `pony-zulip-register-environment`. Verify its SSH host key with the administrator. Run setup once using your existing SSH login and host alias.
 
@@ -64,7 +66,7 @@ A bare host alias uses the login `sean`. Setup registers an environment key and 
 
 ### Windows setup
 
-Extract the Windows release for your processor. Put your installed agent executables (`claude.exe`, `codex.exe`, or `agy.exe`) on your path. Use the native Codex executable with app-server support. Use `zulip-agy.exe --help` or `zulip-agy.exe -h` for help. The release includes the WebSocket client for Codex.
+Extract the Windows release for your processor. Put your installed agent executables (`claude.exe`, `codex.exe`, or `agy.exe`) on your path. For the Claude plugin, make Git Bash available to Claude Code so it can run the monitor command. Use the native Codex executable with app-server support. Use `zulip-agy.exe --help` or `zulip-agy.exe -h` for help. The release includes the WebSocket client for Codex.
 
 To use your usual interactive commands, add this line to your PowerShell profile (`$PROFILE`). Replace the example path with the path to the extracted plugin. Open a new terminal after saving the profile.
 
