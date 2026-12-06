@@ -11,6 +11,9 @@ ponyup update ponyc $Channel $Version
 ponyc --version
 
 $deps = Join-Path $env:RUNNER_TEMP "listener-deps/$Architecture-windows"
+if (Test-Path -LiteralPath build/package) {
+  Remove-Item -LiteralPath build/package -Recurse -Force
+}
 New-Item -Type Directory -Force build/native, build/package | Out-Null
 $sources = (Get-ChildItem native/*.c).FullName
 cl /nologo /std:c11 /O2 /MD /D_CRT_SECURE_NO_WARNINGS "/I$deps/include" "/I$deps/include/libxml2" /c $sources /Fobuild/native/
@@ -33,10 +36,13 @@ cl /nologo /W4 /WX /O2 /MT launch/windows.c /Fobuild/entry.obj /Febuild/package/
 cl /nologo /W4 /WX /O2 /MT tests/windows_fixture.c /Fobuild/fixture.obj /Febuild/fixture.exe
 Copy-Item build/package/zulip-codex.exe build/package/zulip-agy.exe
 Copy-Item build/package/zulip-codex.exe build/package/zulip-enroll.exe
-Copy-Item "$deps/bin/*.dll" build/package/
 $machine = if ($Architecture -eq 'arm64') { 'AA64' } else { '8664' }
 if (!(dumpbin /headers build/package/zulip-mention-listener.exe | Select-String "^\s*$machine machine")) {
   throw "Unexpected executable architecture for $Architecture"
 }
-$crt = Join-Path $env:VCToolsRedistDir "$Architecture/Microsoft.VC*.CRT"
-Copy-Item "$crt/vcruntime*.dll" build/package/
+$crt = (Get-Item "$env:VCToolsRedistDir/$Architecture/Microsoft.VC*.CRT").FullName
+$deploy = Join-Path $env:VCPKG_INSTALLATION_ROOT 'scripts/buildsystems/msbuild/applocal.ps1'
+foreach ($exe in Get-ChildItem build/package/*.exe) {
+  & $deploy -targetBinary $exe.FullName -installedDir "$deps/bin"
+  & $deploy -targetBinary $exe.FullName -installedDir $crt
+}
