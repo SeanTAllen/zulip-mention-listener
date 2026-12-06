@@ -47,12 +47,23 @@ void zml_binding_unlock(int binding)
 int zml_process_birth(unsigned int pid, unsigned long long *stamp)
 {
 #ifdef _WIN32
-  HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-  if (!h) return GetLastError() == ERROR_INVALID_PARAMETER ? 0 : -1;
+  HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid);
+  DWORD state;
+  if (h) {
+    state = WaitForSingleObject(h, 0);
+  } else {
+    DWORD error = GetLastError();
+    if (error != ERROR_ACCESS_DENIED) return error == ERROR_INVALID_PARAMETER ? 0 : -1;
+    h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!h) return GetLastError() == ERROR_INVALID_PARAMETER ? 0 : -1;
+    DWORD code;
+    if (!GetExitCodeProcess(h, &code)) state = WAIT_FAILED;
+    else state = code == STILL_ACTIVE ? WAIT_TIMEOUT : WAIT_OBJECT_0;
+  }
   FILETIME b, e, k, u;
-  BOOL ok = GetProcessTimes(h, &b, &e, &k, &u);
+  BOOL ok = state == WAIT_TIMEOUT && GetProcessTimes(h, &b, &e, &k, &u);
   CloseHandle(h);
-  if (!ok) return -1;
+  if (!ok) return state == WAIT_OBJECT_0 ? 0 : -1;
   *stamp = ((unsigned long long)b.dwHighDateTime << 32) | b.dwLowDateTime;
 #else
   struct proc_bsdinfo info;

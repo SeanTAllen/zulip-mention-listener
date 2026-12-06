@@ -165,8 +165,14 @@ class BindingHooks(unittest.TestCase):
         hook(self.env, "end", "B" if winner[33:] == digest("A") else "A")
         self.assertEqual(record.read_bytes(), winner)
 
+    @unittest.skipUnless(os.name == "nt", "Windows process access rights")
+    def test_cleanup_with_query_only_access(self):
+        subprocess.run([sys.executable, Path(__file__).with_name("windows_binding_owner.py")],
+                       check=True, timeout=45)
+
     def test_cleanup_checks_owner_birth(self):
-        with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"]) as owner:
+        code = "import sys; sys.stdin.buffer.read(); sys.exit(259)"
+        with subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE) as owner:
             try:
                 other = dict(self.env, CLAUDE_PID=str(owner.pid))
                 hook(other, "start", "B")
@@ -184,9 +190,8 @@ class BindingHooks(unittest.TestCase):
                 hook(dict(self.env, CLAUDE_PID="000" + pid), "start", "A")
                 self.assertEqual(live.read_bytes(), original)
             finally:
-                owner.terminate()
-                owner.wait(10)
-        del owner
+                owner.communicate(timeout=10)
+        # Keep the Windows process handle open while the monitor checks it.
         with subprocess.Popen([EXECUTABLE, "--claude"], env=dict(self.env, CLAUDE_CODE_SESSION_ID="A"),
                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as monitor:
             try:
@@ -194,6 +199,7 @@ class BindingHooks(unittest.TestCase):
                 while (gone.exists() or mismatch.exists()) and time.monotonic() < deadline:
                     time.sleep(0.02)
                 self.assertEqual(set(self.directory.iterdir()), {live, unrelated, lookalike})
+                self.assertEqual(owner.returncode, 259 if os.name == "nt" else 3)
             finally:
                 monitor.kill()
                 monitor.communicate(timeout=8)
