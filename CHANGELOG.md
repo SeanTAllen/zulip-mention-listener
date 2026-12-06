@@ -17,6 +17,7 @@ All notable changes to this project will be documented in this file. This projec
 - Handle large Codex events during Zulip forwarding ([PR #33](https://github.com/SeanTAllen/zulip-mention-listener/pull/33))
 - Simplify Antigravity launcher requirements ([PR #34](https://github.com/SeanTAllen/zulip-mention-listener/pull/34))
 - Simplify Codex launcher requirements ([PR #35](https://github.com/SeanTAllen/zulip-mention-listener/pull/35))
+- Ship only the required Windows DLLs ([PR #40](https://github.com/SeanTAllen/zulip-mention-listener/pull/40))
 
 ## [0.2.0] - 2026-12-05
 
