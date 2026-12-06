@@ -6,6 +6,7 @@ import os
 import shutil
 import sys
 from pathlib import Path
+from contextlib import contextmanager
 import subprocess
 import tempfile
 import time
@@ -16,6 +17,7 @@ from scripted_zulip import ScriptedZulip, message_event, write_profile
 
 
 BIN = Path(os.environ["ZML_TEST_INSTALLATION"]) / "bin"
+FIXTURE = Path(__file__).resolve().parents[1] / "build/fixture.exe"
 THREAD = "d22ddf5e-f287-4db3-84a7-a5de1526fd51"
 
 
@@ -28,11 +30,71 @@ class WindowsLaunchers(ScriptedZulip):
         invalid = subprocess.run([BIN / "zulip-codex.exe", "resume", "invalid"], capture_output=True, timeout=15)
         self.assertEqual(invalid.returncode, 2)
 
+    def test_codex_literal_arguments(self):
+        for args, code in ((["resume", "--help"], 0), (["--he"], 2),
+                           (["--ponyhelp"], 2), (["--help", "extra"], 2),
+                           (["resume", "１" * 32], 2)):
+            with self.subTest(args=args):
+                result = subprocess.run([BIN / "zulip-codex.exe", *args], capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, code)
+
+    def test_codex_missing_from_path(self):
+        with tempfile.TemporaryDirectory() as work:
+            result = subprocess.run([BIN / "zulip-codex.exe"], env=dict(os.environ, PATH=work),
+                                    cwd=work, capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn(b"codex.exe on PATH", result.stderr)
+
+    @contextmanager
+    def codex_directory(self, prefix=None):
+        with tempfile.TemporaryDirectory(prefix=prefix) as work:
+            home = Path(work)
+            try:
+                yield home
+            finally:
+                executable = home / "codex.exe"
+                if executable.exists():
+                    self.wait_for_unlink(executable)
+
+    def wait_for_unlink(self, path):
+        # Job termination can still be releasing file handles after the launcher exits.
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                path.unlink()
+                return
+            except PermissionError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.05)
+
+    def test_forced_exit_closes_descendant_pipes(self):
+        with self.codex_directory(prefix="codex startup ") as home:
+            work = str(home)
+            shutil.copy2(FIXTURE, home / "codex.exe")
+            (home / "codex.py").write_text(
+                "import subprocess, sys, time\n"
+                "subprocess.Popen([sys.executable, 'child.py'])\ntime.sleep(45)\n")
+            (home / "child.py").write_text(
+                "from pathlib import Path\nimport time\n"
+                "with open('working', 'w') as f: Path('ready').touch(); time.sleep(45)\n")
+            env = dict(os.environ, PATH=work + os.pathsep + os.environ["PATH"])
+            with subprocess.Popen([BIN / "zulip-codex.exe"], cwd=work, env=env, stderr=subprocess.PIPE) as process:
+                try:
+                    deadline = time.monotonic() + 12
+                    while not (home / "ready").exists() and time.monotonic() < deadline and process.poll() is None:
+                        time.sleep(0.05)
+                    self.assertTrue((home / "ready").exists())
+                finally:
+                    process.kill()
+                    process.communicate(timeout=5)
+            self.wait_for_unlink(home / "working")
+
     def test_profile_preserves_pipeline_input(self):
         with tempfile.TemporaryDirectory() as work:
             home = Path(work)
             for name in ("claude", "codex"):
-                shutil.copy2(BIN / "zulip-codex.exe", home / f"{name}.exe")
+                shutil.copy2(FIXTURE, home / f"{name}.exe")
                 (home / f"{name}.py").write_text(
                     "import json, sys\nprint(json.dumps([sys.argv[1:], sys.stdin.readline().strip()]))\n")
             path = [entry for entry in os.get_exec_path()
@@ -51,41 +113,49 @@ class WindowsLaunchers(ScriptedZulip):
             self.assertIn("task", codex)
             self.assertTrue(Path(agy).samefile(BIN / "zulip-agy.exe"))
 
-    def test_forced_exit_closes_descendant_pipes(self):
-        with tempfile.TemporaryDirectory() as work:
-            home = Path(work)
-            launcher = home / "fixture.exe"
-            shutil.copy2(BIN / "zulip-codex.exe", launcher)
-            (home / "fixture.py").write_text(
-                "import subprocess, sys, time\n"
-                "subprocess.Popen([sys.executable, 'child.py'])\ntime.sleep(25)\n")
-            (home / "child.py").write_text(
-                "from pathlib import Path\nimport time\nPath('ready').touch()\ntime.sleep(25)\n")
-            with subprocess.Popen([launcher], cwd=work, stdout=subprocess.PIPE) as process:
-                try:
-                    deadline = time.monotonic() + 10
-                    while not (home / "ready").exists() and time.monotonic() < deadline:
-                        time.sleep(0.05)
-                    self.assertTrue((home / "ready").is_file())
-                finally:
-                    process.kill()
-                process.communicate(timeout=5)
+    def codex_fixture(self, home, **settings):
+        shutil.copy2(FIXTURE, home / "codex.exe")
+        shutil.copy2(Path(__file__).with_name("windows_codex_fixture.py"), home / "codex.py")
+        shutil.copy2(Path(__file__).with_name("codex_socket_fixture.py"), home)
+        shutil.copy2(Path(__file__).with_name("windows_console_probe.py"), home)
+        return dict(os.environ, HOME=str(home), USERPROFILE=str(home), FIXTURE_THREAD=THREAD,
+                    PATH=str(home) + os.pathsep + os.environ["PATH"], ZULIP_CODEX_LOCAL_TOKEN="stale", **settings)
+
+    def test_silent_observer_stops_before_terminal(self):
+        with self.codex_directory() as home:
+            env = self.codex_fixture(home, SILENT_OBSERVER="1")
+            result = subprocess.run([BIN / "zulip-codex.exe"], env=env, cwd=home,
+                                    capture_output=True, timeout=42)
+            self.assertTrue((home / "connected").exists())
+            self.assertFalse((home / "token").exists())
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(b"observer did not initialize", result.stderr)
+
+    def test_codex_console_events_and_inheritance(self):
+        with self.codex_directory() as home:
+            env = self.codex_fixture(home, CONSOLE_PROBE="1")
+            driver = Path(__file__).with_name("windows_console_probe.py")
+            result = subprocess.run([sys.executable, driver, BIN / "zulip-codex.exe"],
+                                    creationflags=subprocess.CREATE_NEW_CONSOLE, cwd=home, env=env, timeout=35)
+            log = home / "probe.log"
+            self.assertEqual(result.returncode, 0, log.read_text() if log.exists() else "")
 
     def test_codex_forwards_after_a_burst_of_events(self):
-        with tempfile.TemporaryDirectory() as work:
-            home = Path(work)
-            shutil.copy2(BIN / "zulip-codex.exe", home / "codex.exe")
-            shutil.copy2(Path(__file__).with_name("windows_codex_fixture.py"), home / "codex.py")
-            shutil.copy2(Path(__file__).with_name("codex_socket_fixture.py"), home)
-            env = dict(os.environ, HOME=work, USERPROFILE=work, FIXTURE_THREAD=THREAD,
-                       PATH=work + os.pathsep + os.environ["PATH"])
+        self.codex_delivery()
+
+    def test_codex_endpoint_at_eof_and_slow_handshake(self):
+        self.codex_delivery(EOF_ENDPOINT="1", SLOW_OBSERVER="1")
+
+    def codex_delivery(self, **settings):
+        with self.codex_directory() as home:
+            env = self.codex_fixture(home, **settings)
             self.server.actions = [(200, {"is_bot": True, "user_id": 21}),
                                    (200, {"queue_id": "q", "last_event_id": -1}),
                                    (200, {"events": [message_event()]})]
-            with subprocess.Popen([BIN / "zulip-codex.exe"], cwd=work, env=env, stderr=subprocess.PIPE,
-                                  text=True) as process:
+            with subprocess.Popen([BIN / "zulip-codex.exe", "resume", "--", THREAD.replace("-", "").upper()],
+                                  cwd=home, env=env, stderr=subprocess.PIPE, text=True) as process:
                 try:
-                    deadline = time.monotonic() + 12
+                    deadline = time.monotonic() + 27
                     while not (home / "enroll").is_file() and time.monotonic() < deadline and process.poll() is None:
                         time.sleep(0.05)
                     self.assertTrue((home / "enroll").is_file(), "Codex failed to drain thread events")
@@ -96,7 +166,7 @@ class WindowsLaunchers(ScriptedZulip):
                     _, diagnostics = process.communicate(timeout=20)
                 finally:
                     process.kill()
-            self.assertEqual(process.returncode, 23, diagnostics)
+            self.assertEqual(process.returncode, 0x12345678, diagnostics)
             request = json.loads((home / "notice.json").read_text())
             self.assertEqual(request["method"], "thread/queue/add")
             params = request["params"]
@@ -118,7 +188,7 @@ class WindowsLaunchers(ScriptedZulip):
             "if os.getenv('READ_INPUT'): Path('input').write_text(sys.stdin.read())\n"
             "if os.getenv('HOLD'): Path('ready').touch(); time.sleep(40)\n"
             "print(Path('fixture.zuliprc').resolve())\n")
-        shutil.copy2(BIN / "zulip-codex.exe", home / "agy.exe")
+        shutil.copy2(FIXTURE, home / "agy.exe")
         (home / "agy.py").write_text(
             "import json, os, sys, time\n"
             "with open('deliveries', 'a') as f: print(json.dumps(sys.argv[1:]), file=f)\n"

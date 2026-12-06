@@ -4,3 +4,5 @@ __pycache__/
 /dist/
 /bin/*.dll
 /bin/zulip-mention-listener.exe
+/bin/zulip-codex
+/bin/zulip-agy

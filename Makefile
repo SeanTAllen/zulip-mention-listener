@@ -9,7 +9,7 @@ CORE := $(wildcard listener/*.pony)
 
 .PHONY: build test contract acceptance clean
 
-build: bin/zulip-mention-listener
+build: bin/zulip-mention-listener bin/zulip-agy
 
 bin/zulip-mention-listener: $(CORE) $(wildcard cmd/*.pony) build/libzml.a Makefile
 	$(PONYC) $(PONY_FLAGS) -o build -b zulip-mention-listener cmd
@@ -43,12 +43,12 @@ acceptance:
 	tests/acceptance.sh
 
 clean:
-	$(RM) $(NATIVE) build/libzml.a build/listener-tests build/zulip-mention-listener bin/zulip-mention-listener
+	$(RM) $(NATIVE) build/libzml.a build/listener-tests build/zulip-mention-listener bin/zulip-mention-listener bin/zulip-agy bin/zulip-codex
 	$(RM) -r build/musl
 	$(RM) build/listener-tests.*.bc build/zulip-mention-listener.*.bc
 
 .PHONY: musl
-musl: build/musl/zulip-mention-listener
+musl: build/musl/zulip-mention-listener build/musl/zulip-agy
 
 build/musl/libzml.a: $(NATIVE)
 	mkdir -p build/musl
@@ -61,3 +61,17 @@ build/musl/zulip-mention-listener: $(CORE) $(wildcard cmd/*.pony) build/musl/lib
 .PHONY: lint
 lint:
 	pony-lint .
+
+bin/zulip-codex: launch/posix.c Makefile
+	mkdir -p bin
+	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
+
+bin/zulip-agy: bin/zulip-codex
+	cp $< $@
+
+build/musl/zulip-codex: launch/posix.c Makefile
+	mkdir -p build/musl
+	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -O2 -Wall -Wextra -Werror -static $< -o $@
+
+build/musl/zulip-agy: build/musl/zulip-codex
+	cp $< $@

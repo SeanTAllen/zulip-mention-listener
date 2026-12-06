@@ -29,12 +29,11 @@ primitive _AgyCommand
       let count = env.args(2)?.usize()?
       let literal =
         ifdef windows then
-          (count == 2) and (_var(env, "ZML_AGY_ARG_0") == "--")
+          (count == 2) and (_LauncherArg(env, 1)? == "--")
         else false end
-      let name: String =
-        ifdef windows then
-          _var(env, if literal then "ZML_AGY_ARG_1" else "ZML_AGY_ARG_0" end)
-        else env.args(3)?.substring(4) end
+      let name =
+        if count == 0 then ""
+        else _LauncherArg(env, if literal then 2 else 1 end)? end
       if (count == 1) and ((name == "-h") or (name == "--help")) then
         _Output.notice(usage)
         return
@@ -330,6 +329,14 @@ class _AgyResult is ProcessNotify
     end
 
 primitive _WinArg
+  fun line(args: ReadSeq[String] box): String =>
+    let out = recover iso String end
+    for arg in args.values() do
+      if out.size() > 0 then out.push(' ') end
+      out.append(apply(arg))
+    end
+    consume out
+
   fun apply(s: String): String =>
     let out = recover iso String(s.size() + 2) end
     out.push('"')

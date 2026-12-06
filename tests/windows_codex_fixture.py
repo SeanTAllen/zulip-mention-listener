@@ -4,12 +4,24 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import signal
 import socket
 import sys
 import time
+import traceback
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from codex_socket_fixture import Observer  # noqa: E402
+
+
+def log_exception(kind, value, trace):
+    with Path("probe.log").open("a", encoding="utf-8") as log:
+        traceback.print_exception(kind, value, trace, file=log)
+    sys.__excepthook__(kind, value, trace)
+
+
+if os.getenv("CONSOLE_PROBE"):
+    sys.excepthook = log_exception
 
 
 def wait_for(path):
@@ -22,7 +34,10 @@ def wait_for(path):
 
 def observe(socket):
     wait_for("token")
+    if not os.getenv("EOF_ENDPOINT"):
+        print("x" * (1024 * 1024), flush=True)
     token = Path("token").read_text()
+    assert token != "stale"
     assert hashlib.sha256(token.encode()).hexdigest() == sys.argv[sys.argv.index("--ws-token-sha256") + 1]
     assert socket.headers["Authorization"] == "Bearer " + token
 
@@ -35,6 +50,7 @@ def serve_observer(socket):
     observe(socket)
     thread = {"id": os.environ["FIXTURE_THREAD"], "threadSource": "user", "ephemeral": False}
     socket.send({"method": "thread/started", "params": {"thread": thread}})
+    socket.send({"method": "thread/status/changed", "params": {"threadId": thread["id"], "status": {"type": "idle"}}})
     for _ in range(80):
         socket.send({"method": "turn/started", "params": {}})
     socket.frame(0x89, b"probe")
@@ -52,12 +68,45 @@ if sys.argv[1] == "app-server":
     with socket.socket() as server:
         server.bind(("127.0.0.1", 0))
         server.listen()
-        print(f"ws://127.0.0.1:{server.getsockname()[1]}", flush=True)
+        assert "ZULIP_CODEX_LOCAL_TOKEN" not in os.environ
+        # A digit can arrive after the first read of the port.
+        url = f"ws://127.0.0.1:{server.getsockname()[1]}"
+        Path("url").write_text(url)
+        print(url[:-1], file=sys.stderr, end="", flush=True)
+        time.sleep(0.1)
+        if os.getenv("EOF_ENDPOINT"):
+            print(url[-1], file=sys.stderr, end="", flush=True)
+            os.close(1)
+            os.close(2)
+        else:
+            print(url[-1], file=sys.stderr, flush=True)
         connection, _ = server.accept()
         connection.settimeout(15)
-        serve_observer(Observer(connection))
+        observer = Observer(connection)
+        if os.getenv("SILENT_OBSERVER"):
+            Path("connected").touch()
+            time.sleep(60)
+        elif os.getenv("SLOW_OBSERVER"):
+            time.sleep(13)
+        serve_observer(observer)
 else:
+    assert sys.argv[sys.argv.index("--remote") + 1] == Path("url").read_text()
+    assert sys.argv[-2:] == ["resume", os.environ["FIXTURE_THREAD"]]
+    if os.getenv("CONSOLE_PROBE"):
+        import ctypes
+        from ctypes import wintypes
+        from windows_console_probe import received_private_handle
+
+        def on_break(signum, frame):
+            Path("break").touch()
+
+        signal.signal(signal.SIGBREAK, on_break)
+        assert not received_private_handle()
+        mode = wintypes.DWORD()
+        kernel = ctypes.windll.kernel32
+        assert kernel.GetConsoleMode(kernel.GetStdHandle(-11), ctypes.byref(mode))
+        assert mode.value == int(os.environ["PROBE_OUTPUT_MODE"])
     env_key = sys.argv[sys.argv.index("--remote-auth-token-env") + 1]
     Path("token").write_text(os.environ[env_key])
-    wait_for("ack")
-    sys.exit(23)
+    wait_for("break" if os.getenv("CONSOLE_PROBE") else "ack")
+    sys.exit(0x12345678)

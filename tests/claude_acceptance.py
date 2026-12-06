@@ -98,7 +98,7 @@ class Model(http.server.BaseHTTPRequestHandler):
 def process_running(pid):
     try:
         return Path(f"/proc/{pid}/stat").read_text().rsplit(") ", 1)[1][0] != "Z"
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):
         return False
 
 
@@ -136,7 +136,7 @@ class Session:
         for child in children.read_text().split():
             try:
                 argv = Path(f"/proc/{child}/cmdline").read_bytes().split(b"\0")
-            except FileNotFoundError:
+            except (FileNotFoundError, ProcessLookupError):
                 continue
             if argv[-2:] == [b"--claude", b""]:
                 return int(child)

@@ -8,8 +8,6 @@ import tempfile
 def package_windows_launchers(binaries, native):
     for launcher in ("zulip-codex", "zulip-agy"):
         shutil.copy2(native / f"{launcher}.exe", binaries)
-    shutil.copy2(Path("windows/zulip-codex.py"), binaries)
-    shutil.copy2(Path("windows/zulip_windows.py"), binaries)
     shutil.copy2(Path("windows/zulip-listener.ps1"), binaries)
 
 
@@ -45,12 +43,9 @@ def package(target, version):
                     entry["command"] = entry["command"].replace(executable, executable[:-1] + '.exe"')
                 path.write_text(json.dumps(config, indent=2) + "\n")
         else:
-            linux = target.startswith("linux-")
-            shutil.copy2((Path("build/musl") if linux else Path("bin")) / name, binaries)
-            if not linux:
-                shutil.copy2(Path("bin/zulip-darwin.py"), binaries)
-            for launcher in ("zulip-codex", "zulip-codex-worker", "zulip-agy"):
-                shutil.copy2(Path("bin") / launcher, binaries)
+            native = Path("build/musl") if target.startswith("linux-") else Path("bin")
+            for executable in (name, "zulip-codex", "zulip-agy"):
+                shutil.copy2(native / executable, binaries)
 
         output = Path("dist") / f"{name}-{target}-ponyc-{version}"
         output.parent.mkdir(exist_ok=True)

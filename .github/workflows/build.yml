@@ -121,11 +121,6 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
         run: python .ci-scripts/package-listener.py "$TARGET" "$VERSION"
-      - name: Set up macOS launcher tests
-        if: runner.os == 'macOS'
-        run: |
-          brew install bash
-          echo "$(brew --prefix bash)/bin" >> "$GITHUB_PATH"
       - name: Test the extracted installation
         shell: bash
         run: |

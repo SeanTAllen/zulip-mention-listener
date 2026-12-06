@@ -67,11 +67,7 @@ primitive _AgyChild
             "PYTHONIOENCODING".cstring(), "utf-8".cstring()) == 0
           then error end
         end
-        let line = String
-        for arg in args.values() do
-          if line.size() > 0 then line.push(' ') end
-          line.append(_WinArg(arg))
-        end
+        let line = _WinArg.line(args)
         let timeout: U32 = if send then 20_000 else U32.max_value() end
         env.exitcode(
           @zml_win_run(

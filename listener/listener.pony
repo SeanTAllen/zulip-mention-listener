@@ -25,16 +25,31 @@ primitive Listener
     Claude and Codex also receive fatal diagnostics on stdout.
     Invalid arguments set exit status 2. A listener failure sets exit status 1.
     """
-    @zml_handle_interrupt()
     let usage =
       "Usage: zulip-mention-listener " +
       "(--profile PATH | --claude | --codex THREAD_ID)"
     let args = env.args
     try
-      if (args.size() >= 2) and (args(1)? == "--agy") then
+      if (args.size() >= 2) and (args(1)? == "--launch-codex") then
+        _LauncherConsole.restore(env)
+        _CodexLauncher(env)
+        return
+      elseif (args.size() >= 2) and (args(1)? == "--launch-agy") then
+        _LauncherConsole.restore(env)
         _AgyCommand.start(env)
         return
-      elseif (args.size() >= 2) and (args(1)? == "--agy-child") then
+      elseif (args.size() == 5) and (args(1)? == "--codex-guard") then
+        _CodexGuard(env)
+        return
+      elseif (args.size() == 4) and (args(1)? == "--codex-discover") then
+        _WindowsCodex.discover(env)
+        return
+      elseif (args.size() == 5) and (args(1)? == "--codex-server") then
+        _CodexServer(env)
+        return
+      end
+      @zml_handle_interrupt()
+      if (args.size() >= 2) and (args(1)? == "--agy-child") then
         _AgyChild(env)
         return
       end
