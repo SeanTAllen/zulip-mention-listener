@@ -20,8 +20,9 @@ primitive Listener
   fun apply(env: Env) =>
     """
     Start the listener in the requested mode, or print help to stdout.
-    The listener writes notices to stdout and diagnostics to stderr.
-    Session modes also send fatal diagnostics to stdout.
+    Profile, Claude, and Codex modes write notices to stdout. Antigravity
+    receives notices through its CLI. All modes write diagnostics to stderr.
+    Claude and Codex also receive fatal diagnostics on stdout.
     Invalid arguments set exit status 2. A listener failure sets exit status 1.
     """
     @zml_handle_interrupt()
@@ -30,6 +31,13 @@ primitive Listener
       "(--profile PATH | --claude | --codex THREAD_ID)"
     let args = env.args
     try
+      if (args.size() >= 2) and (args(1)? == "--agy") then
+        _AgyCommand.start(env)
+        return
+      elseif (args.size() >= 2) and (args(1)? == "--agy-child") then
+        _AgyChild(env)
+        return
+      end
       if (args.size() == 4) and (args(1)? == "--codex-worker") then
         _CodexWorker(env, args(2)?, args(3)?)
         return

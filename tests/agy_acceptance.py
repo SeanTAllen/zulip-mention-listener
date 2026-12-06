@@ -36,7 +36,7 @@ class Gemini(http.server.BaseHTTPRequestHandler):
         text = "\n".join(incoming)
         start = re.search(r"<USER_REQUEST>\s*Start (Fixture [AB])\s*</USER_REQUEST>", text)
         if start:
-            command = shlex.join([str(WORKER), start[1]])
+            command = 'echo $$ > "$HOME/$ANTIGRAVITY_CONVERSATION_ID.pid"; exec ' + shlex.join([str(WORKER), start[1]])
             reply = {"functionCall": {"name": "run_command", "args": {"CommandLine": command,
                     "toolSummary": "Listen for Zulip mentions", "WaitMsBeforeAsync": 500, "IsDaemon": True}}}
         elif "<USER_REQUEST>\nHOLD" in text:
@@ -67,17 +67,6 @@ class Gemini(http.server.BaseHTTPRequestHandler):
             pass
 
 
-def listener_pid(profile):
-    for path in Path("/proc").glob("[0-9]*/cmdline"):
-        try:
-            args = path.read_bytes().rstrip(b"\0").split(b"\0")
-        except (FileNotFoundError, ProcessLookupError, PermissionError):
-            continue
-        if len(args) >= 3 and args[0].endswith(b"/zulip-mention-listener") and args[-2:] == [
-                b"--profile", os.fsencode(profile)]:
-            return int(path.parent.name)
-
-
 class Session:
     def __init__(self, name, env, work, cleanup, resume=None):
         args = ["agy"]
@@ -99,7 +88,7 @@ class Session:
         if resume and self.id != resume:
             raise AssertionError("Resuming Antigravity changed the enrollment identity")
         self.data = brain / self.id / ".system_generated"
-        self.listener = wait_for("enrolled listener", lambda: listener_pid(self.home / self.id / "zuliprc"))
+        self.listener = int((self.home / f"{self.id}.pid").read_text())
         wait_for("listener to register with Zulip", lambda: any(
             "Listening for Zulip mentions." in path.read_text() for path in set((self.data / "tasks").glob("*.log")) - old_logs))
 

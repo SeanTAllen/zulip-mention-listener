@@ -44,30 +44,50 @@ static BOOL find_python(wchar_t *result, size_t capacity)
   return found;
 }
 
-int wmain(void)
+int wmain(int argc, wchar_t **argv)
 {
   wchar_t python[32768], script[32768];
-  if (!find_python(python, _countof(python))) {
-    fputws(L"Install Python 3.10 or later and put python.exe on PATH.\n", stderr);
-    return 1;
-  }
+
   DWORD len = GetModuleFileNameW(NULL, script, _countof(script));
   if (!len || len >= _countof(script)) return failure(L"locate the launcher");
-  wchar_t *ext = wcsrchr(script, L'.');
-  if (!ext || wcscpy_s(ext, _countof(script) - (ext - script), L".py"))
-    return failure(L"locate the launcher script");
+  wchar_t *base = wcsrchr(script, L'\\');
+  if (!base) return failure(L"locate the launcher directory");
+  BOOL agy = _wcsicmp(base + 1, L"zulip-agy.exe") == 0;
+  wchar_t *line;
+  if (agy) {
+    *++base = 0;
+    if (swprintf_s(python, _countof(python), L"%lszulip-mention-listener.exe", script) < 0)
+      return failure(L"locate the listener");
+    for (int i = 1; i < argc && i <= 2; ++i) {
+      wchar_t key[32];
+      swprintf_s(key, _countof(key), L"ZML_AGY_ARG_%d", i - 1);
+      if (!SetEnvironmentVariableW(key, argv[i])) return failure(L"pass the arguments");
+    }
+    size_t size = wcslen(python) + 48;
+    line = calloc(size, sizeof *line);
+    if (!line) return 1;
+    swprintf_s(line, size, L"\"%ls\" --agy %d arg=", python, argc - 1);
+  } else {
+    if (!find_python(python, _countof(python))) {
+      fputws(L"Install Python 3.10 or later and put python.exe on PATH.\n", stderr);
+      return 1;
+    }
+    wchar_t *ext = wcsrchr(script, L'.');
+    if (!ext || wcscpy_s(ext, _countof(script) - (ext - script), L".py"))
+      return failure(L"locate the launcher script");
 
-  /* Keep the caller's argument quoting when replacing the executable name. */
-  const wchar_t *tail = GetCommandLineW();
-  BOOL quoted = FALSE;
-  while (*tail && (quoted || !iswspace(*tail))) {
-    if (*tail == L'"') quoted = !quoted;
-    ++tail;
+    /* Keep the caller's argument quoting when replacing the executable name. */
+    const wchar_t *tail = GetCommandLineW();
+    BOOL quoted = FALSE;
+    while (*tail && (quoted || !iswspace(*tail))) {
+      if (*tail == L'"') quoted = !quoted;
+      ++tail;
+    }
+    size_t size = wcslen(python) + wcslen(script) + wcslen(tail) + 16;
+    line = calloc(size, sizeof *line);
+    if (!line) return 1;
+    swprintf_s(line, size, L"\"%ls\" -I \"%ls\"%ls", python, script, tail);
   }
-  size_t size = wcslen(python) + wcslen(script) + wcslen(tail) + 16;
-  wchar_t *line = calloc(size, sizeof *line);
-  if (!line) return 1;
-  swprintf_s(line, size, L"\"%ls\" -I \"%ls\"%ls", python, script, tail);
 
   HANDLE job = CreateJobObjectW(NULL, NULL);
   JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = {0};
@@ -82,7 +102,7 @@ int wmain(void)
   startup.cb = sizeof startup;
   PROCESS_INFORMATION child;
   if (!CreateProcessW(python, line, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &child))
-    return failure(L"start Python");
+    return failure(L"start the launcher");
   free(line);
   CloseHandle(child.hThread);
   DWORD status;

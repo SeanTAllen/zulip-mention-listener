@@ -50,7 +50,7 @@ Follow a topic with the session bot to receive ordinary replies before the bot p
 
 ### Windows setup
 
-Extract the Windows release for your processor. Put Python 3.10 or later and your installed agent executables (`claude.exe`, `codex.exe`, or `agy.exe`) on your path. Use the native Codex executable with app-server support. Configure the Zulip enrollment helper for your account. The Antigravity daemon uses the helper at `$HOME/.agents/skills/zulip/zulip-enroll.py`. The release includes the WebSocket client for Codex.
+Extract the Windows release for your processor. Put Python 3.10 or later and your installed agent executables (`claude.exe`, `codex.exe`, or `agy.exe`) on your path. Use the native Codex executable with app-server support. Configure the Zulip enrollment helper for your account. The Antigravity daemon uses the helper at `$HOME/.agents/skills/zulip/zulip-enroll.py`. Use `zulip-agy.exe --help` or `zulip-agy.exe -h` for help. The release includes the WebSocket client for Codex.
 
 To use your usual interactive commands, add this line to your PowerShell profile (`$PROFILE`). Replace the example path with the path to the extracted plugin. Open a new terminal after saving the profile.
 
@@ -129,7 +129,7 @@ Closing the terminal stops the listener. If the launcher has already submitted a
 
 ### Antigravity CLI
 
-Use Antigravity CLI (`agy`) with its `agentapi` command. The Linux acceptance test uses version 1.5.21. [Download](#download-a-listener-build) or [build](#build-the-listener) the listener. Configure `zulip-enroll` for your Zulip service. On macOS, check that `bash --version` reports 5 or later and that `python3 --version` succeeds. Homebrew provides both with `brew install bash python`. On Linux, install Bash, GNU coreutils, and the `flock` and `setpriv` commands from util-linux. [Antigravity CLI installer](https://antigravity.google/cli)
+Use Antigravity CLI (`agy`) with its `agentapi` command. The Linux acceptance test uses version 1.5.21. [Download](#download-a-listener-build) or [build](#build-the-listener) the listener. Configure `zulip-enroll` for your Zulip service. On Linux, use kernel 5.3 or later. The daemon uses the system shell on Linux and macOS. Install the dependencies that your enrollment helper requires. [Antigravity CLI installer](https://antigravity.google/cli)
 
 1. Start `agy` in the checkout where you want to work. Keep your usual approval settings.
 
@@ -166,7 +166,7 @@ After a connection failure, the listener retries from its last event on the same
 
 Follow the build steps above. Install Python 3.10 or later and the `openssl` command for the test fixtures. Run each test target from the plugin checkout. The tests use local credentials and a local model endpoint. You do not need a production Zulip profile or a model API token.
 
-The launcher tests require Bash. Use Bash 5 or later on macOS. On Linux, also install GNU coreutils and the util-linux commands `flock`, `setsid`, and `setpriv`. The launcher tests supply their own Codex app server and terminal. ShellCheck is optional.
+The launcher tests require Bash. Use Bash 5 or later on macOS. On Linux, also install GNU coreutils and the util-linux commands `setsid` and `setpriv`. The launcher tests supply their own Codex app server and terminal. ShellCheck is optional.
 
 | Command | What it checks |
 | --- | --- |
@@ -182,7 +182,7 @@ See [the design](DESIGN.md) for the session profile convention, delivery rules, 
 
 ### Test Antigravity CLI
 
-Install `agy` 1.5.21, Bash, GNU coreutils, util-linux, Python 3.10 or later, OpenSSL, and curl. Set up Docker, Compose, and the loopback hostname as described under [Run the tests](#run-the-tests). The fixture supplies its own `zulip-enroll` stub. You can leave enrollment unconfigured. Run `make build` from the listener checkout. Then run these commands to test two real `agy` terminals with a disposable Zulip realm and a scripted local model endpoint.
+Install `agy` 1.5.21, Bash, GNU coreutils, Python 3.10 or later, OpenSSL, and curl. Set up Docker, Compose, and the loopback hostname as described under [Run the tests](#run-the-tests). The fixture supplies its own `zulip-enroll` stub. You can leave enrollment unconfigured. Run `make build` from the listener checkout. Then run these commands to test two real `agy` terminals with a disposable Zulip realm and a scripted local model endpoint.
 
 ```sh
 (

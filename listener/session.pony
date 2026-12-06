@@ -63,6 +63,8 @@ actor _Session
   let _binding: (_ClaudeBinding | None)
   let _path: String
   let _auth: FileAuth
+  let _agy: (_Agy | None)
+  var _sending: Bool = false
   let _credit: Bool
   let _monitor: Bool
   let _timers: Timers = Timers
@@ -82,8 +84,10 @@ actor _Session
     path: String,
     monitor: Bool,
     binding: (_ClaudeBinding | None) = None,
-    credit: Bool = false)
+    credit: Bool = false,
+    agy: (_Agy | None) = None)
   =>
+    _agy = agy
     _credit = credit
     _binding = binding
     _env = env
@@ -112,6 +116,7 @@ actor _Session
       | let failure: _Failure => _fail(failure.message); return
       end
     end
+    if _sending then return end
     var form: (String | None) = None
     let endpoint: _Endpoint =
       if _verify_user then
@@ -167,7 +172,7 @@ actor _Session
         else
           match _success(endpoint, obj, profile)
           | let err: _Failure => _fail(err.message)
-          else step()
+          else if not _sending then step() end
           end
         end
       | let err: JSONParseError => _fail("Zulip returned invalid JSON.")
@@ -192,9 +197,11 @@ actor _Session
             let wait = _backoff.expired()
             _queue = None
             if wait == 0 then
-              _Output.notice(
+              let warning: String =
                 "Zulip mention listener lost its event queue. " +
-                "Check Zulip for missed messages.")
+                "Check Zulip for missed messages."
+              if _agy is None then _Output.notice(warning)
+              else _Output.status(warning) end
               step()
             else _later(wait) end
             return
@@ -286,7 +293,21 @@ actor _Session
       _Failure("Zulip returned an incomplete event or response.")
     end
 
-  fun _deliver(line: String) ? =>
+  be delivery_complete(ok: Bool) =>
+    _sending = false
+    if ok then step()
+    else
+      _fail("Could not confirm notice delivery. " +
+        "Check Zulip before starting the listener again.")
+    end
+
+  fun ref _deliver(line: String) ? =>
+    match _agy
+    | let target: _Agy =>
+      _sending = true
+      target.send_notice(this, line)
+      return
+    end
     // The worker grants the next byte after Codex acknowledges this notice.
     if _credit and (@getchar() != '+') then error end
     _Output.notice(line)
@@ -314,6 +335,7 @@ actor _Session
             return None
           end
           _cursor = eid
+          if _sending then return None end
         end
       else
         return _Failure("Zulip returned an incomplete event or response.")

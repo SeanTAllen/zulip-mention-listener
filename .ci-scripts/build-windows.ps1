@@ -28,6 +28,7 @@ ponyc @flags -o build -b listener-tests listener
 $env:PATH = "$deps/bin;$env:PATH"
 & ./build/listener-tests.exe
 ponyc @flags -o build/package -b zulip-mention-listener cmd
+mt.exe -nologo -manifest windows/utf8.manifest "-outputresource:build/package/zulip-mention-listener.exe;#1"
 cl /nologo /W4 /WX /O2 /MT windows/launcher.c /Fobuild/launcher.obj /Febuild/package/zulip-codex.exe
 Copy-Item build/package/zulip-codex.exe build/package/zulip-agy.exe
 Copy-Item "$deps/bin/*.dll" build/package/
