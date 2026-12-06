@@ -40,7 +40,7 @@ done
 
 coproc PROTOCOL {
   set -o pipefail
-  websocat -E -S -t --linemode-strip-newlines - "ws-c:unix:$socket" |
+  websocat -E -S -t -B 1048576 --linemode-strip-newlines - "ws-c:unix:$socket" |
     jq --unbuffered -nr --arg resume "$resume" '
       def reply($id): select(.id == $id) | if has("result") then "ok" else "error \(.error.code | numbers)" end;
       first(inputs | reply(1)),

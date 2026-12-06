@@ -223,6 +223,34 @@ class CodexLauncher(unittest.TestCase):
         for name, pid in self.processes().items():
             self.wait_for(lambda: not process_running(pid), f"{name} process {pid} to stop")
 
+    @unittest.skipUnless(shutil.which("websocat"), "requires the real websocat")
+    def test_large_codex_message(self):
+        self.launch(events=[started()])
+        args = self.await_file("observer")["args"]
+        event = started()
+        event["params"]["thread"]["preview"] = ""
+        event["params"]["thread"]["preview"] = "x" * (115721 - len(json.dumps(event)))
+        frames = [json.dumps(event), json.dumps(status(THREAD, "idle"))]
+        source = self.work / "frames"
+        source.write_text("\n".join(frames) + "\n")
+        endpoint = self.work / "frames.sock"
+        with subprocess.Popen(["websocat", "--oneshot", "-u", "-t", "-B", "1048576",
+                               "--linemode-strip-newlines", f"readfile:{source}", f"ws-u:unix-l:{endpoint.name}"],
+                              cwd=self.work) as server:
+            try:
+                self.wait_for(endpoint.is_socket, "fixture socket")
+                with (self.work / "received").open("w+") as output:
+                    with subprocess.Popen(["websocat", *args[:-1], f"ws-c:unix:{endpoint.name}"], cwd=self.work,
+                                          stdin=subprocess.PIPE, stdout=output) as observer:
+                        try:
+                            self.assertEqual(observer.wait(timeout=5), 0)
+                        finally:
+                            observer.kill()
+                    output.seek(0)
+                    self.assertEqual([json.loads(line) for line in output if line.strip()], [event, status(THREAD, "idle")])
+            finally:
+                server.kill()
+
     def test_cli(self):
         for args, valid in ((["--help"], True), (["resume"], False),
                             (["resume", "latest"], False), ([THREAD], False),

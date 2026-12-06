@@ -90,6 +90,9 @@ jobs:
           RUN apt-get update && apt-get install -y --no-install-recommends jq && rm -rf /var/lib/apt/lists/*
           RUN pip install --no-cache-dir websockets==15.0.1
           DOCKERFILE
+      - name: Test large Codex messages with websocat
+        working-directory: tests
+        run: PATH="$RUNNER_TEMP/test-tools:$PATH" python3 -m unittest test_codex_launcher.CodexLauncher.test_large_codex_message
       - name: Test the Codex launcher against Zulip
         run: |
           echo '127.0.0.1 localhost.localdomain' | sudo tee -a /etc/hosts
