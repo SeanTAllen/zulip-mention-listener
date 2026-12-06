@@ -248,7 +248,10 @@ class _CodexPeer is _CodexFrameSink
       end
     end
     vars.push("ZML_CODEX_PIPE_CREDIT=1")
-    let args: Array[String] val = [path; "--codex"; _thread]
+    // CreateProcess gets the full executable path separately. Pony 0.78.2
+    // splits an argv[0] that contains spaces when it builds the command line.
+    let program = ifdef windows then "zulip-mention-listener.exe" else path end
+    let args: Array[String] val = [program; "--codex"; _thread]
     match \exhaustive\
       StartProcess(
         StartProcessAuth(_env.root),

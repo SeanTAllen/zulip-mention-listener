@@ -113,7 +113,7 @@ def fake_program():
                                 response = {"error": {"code": -1, "message": "queue unavailable"}}
                             observer.send({"id": 999, "result": {}})
                             observer.send({"id": request["id"], **response})
-            except EOFError:
+            except (EOFError, ConnectionResetError, BrokenPipeError):
                 record("requests-ended", True)
             finally:
                 observer.close()
@@ -352,7 +352,10 @@ class CodexLauncher(unittest.TestCase):
         endpoint = self.endpoint().removeprefix("unix://")
         with socket.socket(socket.AF_UNIX) as probe:
             probe.settimeout(2)
-            probe.connect(endpoint)
+            try:
+                probe.connect(endpoint)
+            except OSError as error:
+                self.fail(f"Cannot reach the app server ({error}). {self.stderr()}")
 
     def test_listener_failure_keeps_human_session_alive(self):
         self.launch(events=[started()], flags=["end-listener"])
