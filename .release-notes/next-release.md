@@ -28,3 +28,7 @@ The Zulip listener now starts in Claude Code and Antigravity sessions when the w
 
 The Claude Code monitor also removes stale session records when Windows confirms that the owner has exited, even if another program holds a handle to that process.
 
+## Ship only the required Windows DLLs
+
+The Windows download now includes six DLLs. Both architectures omit the unused OpenSSL legacy provider and two unused Microsoft runtime DLLs. Keep the remaining DLLs beside the executables when you extract the archive.
+
