@@ -35,18 +35,23 @@ static CURLcode configure_tls(CURL *curl, void *context, void *unused)
   return CURLE_OK;
 }
 
-int zml_bound(void);
-int zml_bind_changed(void);
+typedef int (*check_binding)(void *);
+struct progress_check {
+  check_binding changed;
+  void *selection;
+};
 
-static int binding_progress(void *unused, curl_off_t a, curl_off_t b,
+static int binding_progress(void *data, curl_off_t a, curl_off_t b,
                             curl_off_t c, curl_off_t d)
 {
-  (void)unused; (void)a; (void)b; (void)c; (void)d;
-  return zml_bind_changed();
+  (void)a; (void)b; (void)c; (void)d;
+  struct progress_check *check = data;
+  return check->changed(check->selection);
 }
 
 int zml_request(const char *url, const char *auth, const char *ca,
-                const char *form, int read_bad_request, write_body append, void *body)
+                const char *form, int read_bad_request, write_body append, void *body,
+                int bound, check_binding changed, void *selection)
 {
   CURL *curl = curl_easy_init();
   if (!curl) return -4;
@@ -55,7 +60,9 @@ int zml_request(const char *url, const char *auth, const char *ca,
   if (!headers) goto done;
 #define SET(option, value) \
   do { if (curl_easy_setopt(curl, option, value) != CURLE_OK) goto done; } while (0)
-  if (zml_bound()) {
+  struct progress_check check = {changed, selection};
+  if (bound) {
+    SET(CURLOPT_XFERINFODATA, &check);
     SET(CURLOPT_XFERINFOFUNCTION, binding_progress);
     SET(CURLOPT_NOPROGRESS, 0L);
   }

@@ -42,7 +42,7 @@ def check(shell, archive):
             command = [sys.executable, str(tests / "check_package.py")]
         subprocess.run(command, cwd=destination, env=env, check=True)
         if not sys.platform.startswith("linux"):
-            subprocess.run([sys.executable, "-m", "unittest", "-v", "test_enrollment"],
+            subprocess.run([sys.executable, "-m", "unittest", "-v", "test_enrollment", "test_binding"],
                            cwd=tests, env=env, check=True)
         if os.name == "nt":
             subprocess.run([sys.executable, str(tests / "check_windows_launchers.py")], cwd=destination,

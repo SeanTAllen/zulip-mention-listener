@@ -2,11 +2,6 @@
 Read Zulip events and write notices for the enrolled session.
 """
 use "files"
-use @zml_bind_open[I32](dir: Pointer[U8] tag, owner: Pointer[U8] tag)
-use @zml_bind_set[I32](digest: Pointer[U8] tag, start: I32)
-use @zml_bind_select[Pointer[U8]]()
-use @zml_bind_changed[I32]()
-use @zml_binding_stale[I32](name: Pointer[U8] tag)
 
 use @zml_default_home[Pointer[U8]]()
 use @zml_handle_interrupt[None]()
@@ -145,28 +140,30 @@ primitive Listener
       let owner = _var(env, "CLAUDE_PID")
       if mode.at("--claude") and (owner.size() > 0) then
         let dir: String = home + "/.config/pony-zulip/claude-monitors"
-        if not FilePath(FileAuth(env.root), dir).mkdir() or
-          (@zml_bind_open(dir.cstring(), owner.cstring()) == 0)
-        then
-          _Stop(env, "Cannot open the Claude session binding.", false)
-          return
-        end
+        let file =
+          try
+            if not FilePath(FileAuth(env.root), dir).mkdir() then error end
+            _BindingFile(dir, owner)?
+          else
+            _Stop(env, "Cannot open the Claude session binding.", false)
+            return
+          end
         if hook then
-          let start: I32 = if mode == "--claude-start" then 1 else 0 end
-          if @zml_bind_set(hex.cstring(), start) == 0 then
+          try file.update(hex, mode == "--claude-start")?
+          else
             _Stop(env, "Cannot update the Claude session binding.", false)
           end
         else
           try
             with directory = Directory(FilePath(FileAuth(env.root), dir))? do
               for name in directory.entries()?.values() do
-                if @zml_binding_stale(name.cstring()) != 0 then
+                if _BindingOwner.stale(name) then
                   directory.remove(name)
                 end
               end
             end
           end
-          _ClaudeBinding(env, sessions, enrolled_sessions)
+          _ClaudeBinding(env, sessions, enrolled_sessions, file)
         end
         return
       end

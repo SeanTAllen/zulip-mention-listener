@@ -124,6 +124,12 @@ jobs:
       - name: Download the previous enrollment client
         shell: bash
         run: python .ci-scripts/download-legacy-enrollment.py
+      - name: Download the released listener for binding compatibility tests
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ matrix.target }}
+        run: python .ci-scripts/previous-listener.py "$TARGET"
       - name: Test the extracted installation
         shell: bash
         run: |

@@ -12,6 +12,10 @@ Claude Code starts one monitor per interactive Claude process from [the monitor 
 
 The session ID comes from `CLAUDE_CODE_SESSION_ID`. Two Claude sessions in the same checkout can therefore use different bots. The monitor waits for the file if Claude starts before enrollment. Closing the monitor's output pipe ends the listener, including while it waits for enrollment or a Zulip event.
 
+Each Claude process has a binding file named for its PID and birth time. The hooks and monitor open the same file. A hook takes an exclusive lock before it reads the record. It writes a new generation and the profile digest when it selects a session. It writes a new generation and a dash when it clears the binding. Both updates use the same descriptor. A monitor keeps the full record it selected. It compares the current record with its saved copy during a pending HTTPS request and before it writes a notice. The check and the complete nonblocking pipe write share one lock. A full pipe makes the monitor release the lock before it retries. A hook can switch sessions while the output reader is stalled.
+
+Pony parses the records, chooses the active profile, and decides when to remove a stale binding. Linux supplies the process birth time in procfs. On macOS and Windows, native calls read the OS process information. Hooks and monitors from different releases lock the same binding file. Unix uses `flock` and Windows locks the first byte. Replacing the file would separate the lock held by a running monitor from the lock used by a new hook. The pipe writer uses OS nonblocking writes because buffered output can finish after the hook switches sessions.
+
 The executable also accepts `--profile PATH` for immediate use with a bot profile. With `--codex THREAD_ID`, it waits for the profile with the digest of `codex:<thread-id>`. It prints notices to its caller. Both the Codex launcher and the diagnostic probe use this mode.
 
 ## Enrollment
