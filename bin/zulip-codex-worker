@@ -38,64 +38,8 @@ for ((attempt=0; attempt<200; attempt++)); do
 done
 [[ -S $socket ]] || exit 1
 
-coproc PROTOCOL {
-  set -o pipefail
-  websocat -E -S -t -B 1048576 --linemode-strip-newlines - "ws-c:unix:$socket" |
-    jq --unbuffered -nr --arg resume "$resume" '
-      def reply($id): select(.id == $id) | if has("result") then "ok" else "error \(.error.code | numbers)" end;
-      first(inputs | reply(1)),
-      first(inputs |
-        if $resume == "" and .method == "thread/started" then
-          .params.thread | select(.threadSource == "user" and .ephemeral == false) | .id
-        elif .method == "thread/status/changed" and .params.threadId == $resume and
-             (.params.status.type == "idle" or .params.status.type == "active") then $resume
-        else empty end),
-      (inputs | reply(2))'
-}
-from_server=${PROTOCOL[0]}
-to_server=${PROTOCOL[1]}
-printf '%s\n' '{"id":1,"method":"initialize","params":{"clientInfo":{"name":"zulip-codex","version":"1"},"capabilities":{"experimentalApi":true}}}' >&"$to_server"
-IFS= read -r -t 10 -u "$from_server" reply && [[ $reply == ok ]] || exit 1
-printf '%s\n' '{"method":"initialized"}' >&"$to_server"
+coproc OBSERVER { exec "$bin_dir/zulip-mention-listener" --codex-worker "$endpoint" "$resume"; }
+IFS= read -r -t 12 -u "${OBSERVER[0]}" ready && [[ $ready == ready ]] || exit 1
 printf '%s\n' "$endpoint"
 exec 1>/dev/null
-
-forward() {
-  local thread notice message_id reply
-  IFS= read -r -u "$from_server" thread || return 1
-  [[ $thread =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]] || return 1
-  bound_thread=$thread
-  while IFS= read -r notice; do
-    if [[ $notice == 'Zulip mention: https://'* || $notice == 'Zulip topic reply: https://'* ]]; then
-      if [[ $OSTYPE == darwin* ]]; then
-        message_id=$(uuidgen) || return 1
-        message_id=${message_id,,}
-      else
-        IFS= read -r message_id </proc/sys/kernel/random/uuid || return 1
-      fi
-      jq -Rc --arg thread "$thread" --arg id "$message_id" '
-        {id:2, method:"thread/queue/add", params:{threadId:$thread, clientUserMessageId:$id,
-         input:[{type:"text", text:., text_elements:[]}]}}' <<<"$notice" >&"$to_server" || return 1
-      if ! IFS= read -r -t 20 -u "$from_server" reply; then
-        echo 'Codex did not acknowledge the notice. It may already be queued.' >&2
-        return 1
-      fi
-      if [[ $reply != ok ]]; then
-        printf 'Codex rejected the notice (%s).\n' "$reply" >&2
-        return 1
-      fi
-    else
-      printf '%s\n' "$notice" >&2
-    fi
-  done < <(exec "$bin_dir/zulip-mention-listener" --codex "$thread")
-}
-
-bound_thread=$resume
-forward || :
-exec {to_server}>&- {from_server}<&-
-if [[ -n $bound_thread ]]; then
-  printf 'Zulip forwarding stopped. After exit, run %q resume %s to listen again.\n' "$bin_dir/zulip-codex" "$bound_thread" >&2
-else
-  echo 'Zulip forwarding stopped before the launcher identified the thread. Ask Codex to run printenv CODEX_THREAD_ID before exit to get the UUID for resume.' >&2
-fi
 wait "$server"

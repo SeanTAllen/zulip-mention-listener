@@ -49,6 +49,7 @@ if __name__ == "__main__":
         "test_shutdown_before_enrollment",
         "test_claude_switch_discards_the_previous_queue",
         "test_session_profiles_and_shutdown_during_poll",
+        "test_codex_listener_waits_for_each_credit",
     )
     suite = unittest.TestSuite(ExecutableContract(name) for name in cases)
     if os.name == "nt":

@@ -2,6 +2,7 @@ use "files"
 use "http_client"
 use "json"
 use "time"
+use @getchar[I32]()
 
 primitive _Verify
   fun path(): String => "users/me"
@@ -62,6 +63,7 @@ actor _Session
   let _binding: (_ClaudeBinding | None)
   let _path: String
   let _auth: FileAuth
+  let _credit: Bool
   let _monitor: Bool
   let _timers: Timers = Timers
   embed _backoff: _Backoff = _Backoff
@@ -79,8 +81,10 @@ actor _Session
     env: Env,
     path: String,
     monitor: Bool,
-    binding: (_ClaudeBinding | None) = None)
+    binding: (_ClaudeBinding | None) = None,
+    credit: Bool = false)
   =>
+    _credit = credit
     _binding = binding
     _env = env
     _auth = FileAuth(env.root)
@@ -271,9 +275,9 @@ actor _Session
           then
             return _Failure("Zulip returned an invalid topic history result.")
           end
-          _Output.notice(
+          _deliver(
             "Zulip topic reply: " + profile.site + "/#narrow/id/" +
-            h.message_id.string())
+            h.message_id.string())?
         end
         _finish_history(h)
       end
@@ -281,6 +285,11 @@ actor _Session
     else
       _Failure("Zulip returned an incomplete event or response.")
     end
+
+  fun _deliver(line: String) ? =>
+    // The worker grants the next byte after Codex acknowledges this notice.
+    if _credit and (@getchar() != '+') then error end
+    _Output.notice(line)
 
   fun ref _finish_history(h: _History) =>
     _cursor = h.event_id
@@ -299,7 +308,7 @@ actor _Session
           if eid <= _cursor then continue end
           match _Notice(event, _id as I64, site, _topics)
           | let err: _Failure => return err
-          | let line: String => _Output.notice(line)
+          | let line: String => _deliver(line)?
           | let mid: I64 =>
             _history = _History(eid, mid, _id as I64)
             return None

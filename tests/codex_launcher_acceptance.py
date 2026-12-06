@@ -212,7 +212,7 @@ def main():
     parser.add_argument("realm_directory", type=Path)
     args = parser.parse_args()
     directory = args.realm_directory.resolve()
-    enter_namespace(parser, directory, extra_tools=("websocat",))
+    enter_namespace(parser, directory)
     os.umask(0o077)
     print(subprocess.check_output(["codex", "--version"], text=True).strip(), flush=True)
     with contextlib.ExitStack() as cleanup:
