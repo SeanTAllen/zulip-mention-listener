@@ -22,3 +22,9 @@ The release includes `bin/zulip-enroll` on Linux and macOS and `bin/zulip-enroll
 
 For a new environment, run `zulip-enroll setup user@host` with your registration server’s SSH login. Running `zulip-enroll setup` still uses `sean@pony-services`.
 
+## Start Windows listeners from another drive
+
+The Zulip listener now starts in Claude Code and Antigravity sessions when the working directory is on another drive or at the root of your home drive.
+
+The Claude Code monitor also removes stale session records when Windows confirms that the owner has exited, even if another program holds a handle to that process.
+
