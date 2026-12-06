@@ -6,3 +6,4 @@ __pycache__/
 /bin/zulip-mention-listener.exe
 /bin/zulip-codex
 /bin/zulip-agy
+/bin/zulip-enroll

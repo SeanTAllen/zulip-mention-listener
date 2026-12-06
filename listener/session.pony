@@ -61,7 +61,8 @@ type _Endpoint is
 actor _Session
   let _env: Env
   let _binding: (_ClaudeBinding | None)
-  let _path: String
+  var _path: String
+  let _alternate: (String | None)
   let _auth: FileAuth
   let _agy: (_Agy | None)
   var _sending: Bool = false
@@ -85,8 +86,10 @@ actor _Session
     monitor: Bool,
     binding: (_ClaudeBinding | None) = None,
     credit: Bool = false,
-    agy: (_Agy | None) = None)
+    agy: (_Agy | None) = None,
+    alternate: (String | None) = None)
   =>
+    _alternate = alternate
     _agy = agy
     _credit = credit
     _binding = binding
@@ -212,9 +215,20 @@ actor _Session
         "Zulip rejected " + endpoint.path() + " (HTTP " + code.string() + ").")
     end
 
-  fun _profile_exists(): Bool =>
-    try FileInfo(FilePath(_auth, Path.canonical(_path)?))?.file
-    else false end
+  fun ref _profile_exists(): Bool =>
+    try
+      if FileInfo(FilePath(_auth, Path.canonical(_path)?))?.file then
+        return true
+      end
+    end
+    try
+      let path = _alternate as String
+      if FileInfo(FilePath(_auth, Path.canonical(path)?))?.file then
+        _path = path
+        return true
+      end
+    end
+    false
 
   fun ref _success(endpoint: _Endpoint, obj: JSONObject, profile: _Profile):
     (_Failure | None) =>
@@ -479,9 +493,11 @@ primitive _TextIs
 actor _ClaudeBinding
   let _env: Env
   let _sessions: String
+  let _alternate: (String | None)
   let _timers: Timers = Timers
 
-  new create(env: Env, sessions: String) =>
+  new create(env: Env, sessions: String, alternate: (String | None)) =>
+    _alternate = alternate
     _env = env
     _sessions = sessions
     select_session()
@@ -489,7 +505,15 @@ actor _ClaudeBinding
   be select_session() =>
     let digest = String.copy_cstring(@zml_bind_select())
     if digest.size() == 0 then wait_for_switch()
-    else _Session(_env, _sessions + digest + "/zuliprc", true, this) end
+    else
+      let suffix: String = digest + "/zuliprc"
+      let alternate: (String | None) =
+        match _alternate
+        | let s: String => s + suffix
+        end
+      _Session(
+        _env, _sessions + suffix, true, this where alternate = alternate)
+    end
 
   be wait_for_switch() =>
     _timers(Timer(recover iso _BindingWake(this) end, 250_000_000))

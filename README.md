@@ -48,9 +48,23 @@ Topic replies require Zulip 10.0 or later. Subscribe the bot to each channel whe
 
 Follow a topic with the session bot to receive ordinary replies before the bot posts. Unfollowing stops those replies unless the bot has already posted in the topic. The listener checks the current follow preference when it processes the message. An ordinary reply arrives as `Zulip topic reply: <message link>`. The sender can be a person or another bot. A qualifying mention arrives once as `Zulip mention: <message link>`. The listener skips the bot’s own messages. Participation carries over when you resume the session with the same bot.
 
+### Set up enrollment
+
+Builds after 0.2.0 include `bin/zulip-enroll` (`bin/zulip-enroll.exe` on Windows). Put the extracted `bin` directory on your path or use the absolute path to the command. For 0.2.0 and earlier, use the enrollment helper supplied by your service. To try packaged enrollment before the next release, use a [main branch build](#download-a-listener-build). On Linux, use kernel 5.3 or later. Install OpenSSH with both `ssh` and `ssh-keygen` on your path.
+
+For a new environment, obtain an SSH login to a server that provides `pony-zulip-register-environment`. Verify its SSH host key with the administrator. Run setup once using your existing SSH login and host alias.
+
+```sh
+zulip-enroll setup user@host
+```
+
+The Pony Development broker accepts display names of 1 to 56 ASCII characters. Start with a letter or digit. The rest can also contain spaces, periods, underscores, or hyphens.
+
+A bare host alias uses the login `sean`. Setup registers an environment key and verifies the enrollment broker. Later sessions use that key. If this account already uses the Python enrollment helper, the packaged command uses the same environment key and session profiles. Keep the private key, session capability, and bot profile readable only by the account that owns them. On Windows, existing permissions for SYSTEM and Administrators are also accepted. To listen with a bot profile you already have, see [Listen from a shell](#listen-from-a-shell).
+
 ### Windows setup
 
-Extract the Windows release for your processor. Put your installed agent executables (`claude.exe`, `codex.exe`, or `agy.exe`) on your path. Use the native Codex executable with app-server support. Configure the Zulip enrollment helper for your account. The Antigravity enrollment helper requires Python 3.10 or later on your path. The daemon uses the helper at `$HOME/.agents/skills/zulip/zulip-enroll.py`. Use `zulip-agy.exe --help` or `zulip-agy.exe -h` for help. The release includes the WebSocket client for Codex.
+Extract the Windows release for your processor. Put your installed agent executables (`claude.exe`, `codex.exe`, or `agy.exe`) on your path. Use the native Codex executable with app-server support. Use `zulip-agy.exe --help` or `zulip-agy.exe -h` for help. The release includes the WebSocket client for Codex.
 
 To use your usual interactive commands, add this line to your PowerShell profile (`$PROFILE`). Replace the example path with the path to the extracted plugin. Open a new terminal after saving the profile.
 
@@ -58,9 +72,9 @@ To use your usual interactive commands, add this line to your PowerShell profile
 . 'C:\tools\zulip-mention-listener\bin\zulip-listener.ps1'
 ```
 
-Start Claude with `claude`. Start Codex with `codex`, or run `codex resume UUID` to resume an enrolled thread. Ask the agent to enroll its session with the shared Zulip skill. To read the thread ID in PowerShell, ask Codex to run `$env:CODEX_THREAD_ID`.
+Start Claude with `claude`. Start Codex with `codex`, or run `codex resume UUID` to resume an enrolled thread. Inside the agent session, ask it to run `zulip-enroll.exe "Compiler review"`. To read the thread ID in PowerShell, ask Codex to run `$env:CODEX_THREAD_ID`.
 
-Start Antigravity with `agy`. Ask it to use the shared Zulip skill. The PowerShell profile puts the installed daemon on your path. To start it directly, ask Antigravity to run the following PowerShell command with `run_command`, `IsDaemon` set to `true`, and `WaitMsBeforeAsync` set to `500`.
+Start Antigravity with `agy`. The PowerShell profile puts the installed daemon on your path. To start it directly, ask Antigravity to run the following PowerShell command with `run_command`, `IsDaemon` set to `true`, and `WaitMsBeforeAsync` set to `500`.
 
 ```powershell
 zulip-agy.exe "Compiler review"
@@ -70,7 +84,7 @@ You can also start `bin/zulip-codex.exe` and `bin/zulip-agy.exe` by absolute pat
 
 ### Claude Code
 
-Use an interactive Claude Code installation. Configure the separate `zulip-enroll` helper for your Zulip service.
+Use an interactive Claude Code installation. Complete [enrollment setup](#set-up-enrollment) for your account.
 
 1. Start Claude from the checkout where you want to work. Give it the absolute path to **this plugin**. If you launch Claude from Codex, clear `CODEX_THREAD_ID` for this command so the helper enrolls the Claude session.
 
@@ -94,7 +108,7 @@ The plugin waits for enrollment, then registers for new messages. When you switc
 
 ### Codex
 
-[Download](#download-a-listener-build) or [build](#build-the-listener) the listener. Configure the separate `zulip-enroll` helper for your Zulip service. On Linux, the launcher requires kernel 5.3 or later.
+[Download](#download-a-listener-build) or [build](#build-the-listener) the listener. Complete [enrollment setup](#set-up-enrollment) for your account. On Linux, the launcher requires kernel 5.3 or later.
 
 On macOS, put the native `codex` executable on your path. On Linux, download `codex-package-<architecture>-unknown-linux-musl.tar.gz` for your processor. Extract the archive and put its `bin` directory on your path. [Codex 0.171.0 release](https://github.com/openai/codex/releases/tag/rust-v0.171.0)
 
@@ -120,7 +134,7 @@ Closing the terminal stops the listener. If the launcher has already submitted a
 
 ### Antigravity CLI
 
-Use Antigravity CLI (`agy`) with its `agentapi` command. The Linux acceptance test uses version 1.5.21. [Download](#download-a-listener-build) or [build](#build-the-listener) the listener. Configure `zulip-enroll` for your Zulip service. On Linux, use kernel 5.3 or later. The daemon uses the system shell on Linux and macOS. Install the dependencies that your enrollment helper requires. [Antigravity CLI installer](https://antigravity.google/cli)
+Use Antigravity CLI (`agy`) with its `agentapi` command. The Linux acceptance test uses version 1.5.21. [Download](#download-a-listener-build) or [build](#build-the-listener) the listener. Complete [enrollment setup](#set-up-enrollment) for your account. On Linux, use kernel 5.3 or later. [Antigravity CLI installer](https://antigravity.google/cli)
 
 1. Start `agy` in the checkout where you want to work. Keep your usual approval settings.
 
@@ -139,7 +153,13 @@ Before exiting, ask `agy` to run `printenv ANTIGRAVITY_CONVERSATION_ID` and save
 
 ### Listen from a shell
 
-You can use a private Zulip bot profile directly. Use this option if you have a bot profile already or if you enrolled with `zulip-enroll --session`. That helper option creates a profile separate from the one for the Claude session. Run the executable from the plugin directory and give it the path to the profile.
+From the extracted plugin directory, choose a stable ID and a display name for the shell session. The command prints the profile path. Reuse the ID to keep the same bot.
+
+```sh
+profile=$(zulip-enroll --session compiler "Compiler review") && bin/zulip-mention-listener --profile "$profile"
+```
+
+You can also use a private Zulip bot profile directly. Use this option if you have a bot profile already or if you enrolled with `zulip-enroll --session`. That helper option creates a profile separate from the one for the Claude session. Run the executable from the plugin directory and give it the path to the profile.
 
 ```sh
 bin/zulip-mention-listener --profile /private/path/to/zuliprc
@@ -161,7 +181,7 @@ The launcher tests supply their own Codex app server and terminal. ShellCheck is
 
 | Command | What it checks |
 | --- | --- |
-| `make test` | Builds the listener and runs PonyTest and the Python process tests. The enrollment helper test uses a local SSH stub. Local runs skip this test if `zulip-enroll` is missing. The stable Ubuntu CI job installs a pinned helper and requires it for this test. |
+| `make test` | Builds the listener and runs PonyTest and the Python process tests. The enrollment tests require OpenSSH `ssh-keygen` and use a local SSH fixture. Set `ZML_LEGACY_ENROLL` to a copy of the previous Python client to also run the mixed-version tests. The stable Ubuntu CI job runs both. |
 | `make contract` | Runs the executable as a separate process against local fixtures. Use this fast suite to check its command-line behavior. |
 | `make acceptance` | Starts a disposable Zulip 13.3 realm. Checks message filtering with real bots, then tests idle delivery, busy delivery, session isolation, exit, forced kill, and resume in two real Claude Code sessions. Removes the test realm on exit. |
 

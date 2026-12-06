@@ -49,15 +49,7 @@ primitive _AgyCommand
         env.exitcode(ifdef windows then 2 else 1 end)
         return
       end
-      let home: String =
-        ifdef windows then
-          let user = _var(env, "USERPROFILE")
-          let homepath = _var(env, "HOMEPATH")
-          if user.size() > 0 then user
-          elseif qualified(homepath) or homepath.at(":", 1) then homepath
-          elseif homepath.size() > 0 then _var(env, "HOMEDRIVE") + homepath
-          else "" end
-        else _var(env, "HOME") end
+      let home = _home_dir(env)
       if home == "" then
         _Output.status("Cannot locate the conversation owner's home directory.")
         env.exitcode(1)
@@ -83,14 +75,14 @@ primitive _AgyCommand
         return
       end
       let api = ifdef windows then "agy.exe" else "agentapi" end
-      let helper = ifdef windows then "python.exe" else "zulip-enroll" end
+      let helper = ifdef windows then "zulip-enroll.exe" else "zulip-enroll" end
       try
         let executable = _find(env, api)?
-        let enroll = _find(env, helper)?
-        _Agy(env, cid, executable, enroll, home, name)
+        let enroll = Path.join(Path.dir(env.args(0)?), helper)
+        _Agy(env, cid, executable, enroll, name)
       else
         _Output.status(
-          "zulip-agy requires " + api + " and " + helper + " on PATH.")
+          "zulip-agy requires " + api + " on PATH.")
         env.exitcode(ifdef windows then 2 else 1 end)
       end
     else
@@ -135,6 +127,16 @@ primitive _AgyCommand
       raw
     end
 
+  fun tag _home_dir(env: Env): String =>
+    ifdef windows then
+      let user = _var(env, "USERPROFILE")
+      let homepath = _var(env, "HOMEPATH")
+      if user.size() > 0 then user
+      elseif qualified(homepath) or homepath.at(":", 1) then homepath
+      elseif homepath.size() > 0 then _var(env, "HOMEDRIVE") + homepath
+      else "" end
+    else _var(env, "HOME") end
+
   fun tag _var(env: Env, name: String): String =>
     ifdef windows then
       let prefix: String = name.lower() + "="
@@ -172,16 +174,12 @@ actor _Agy
     cid: String,
     api: String,
     helper: String,
-    home: String,
     name: String)
   =>
     _env = env
     _cid = cid
     _api = api
     let args = recover iso Array[String] end
-    ifdef windows then
-      args.push(Path.join(home, ".agents/skills/zulip/zulip-enroll.py"))
-    end
     args.push("--session")
     args.push("antigravity:" + cid)
     args.push("--")
@@ -195,7 +193,7 @@ actor _Agy
         ifdef windows then 1 else if status == 0 then 1 else status end end)
       return
     end
-    ifdef windows then _Output.status("Zulip profile: " + path) end
+    _Output.status("Zulip profile: " + path)
     _Session(_env, path, false where agy = this)
 
   be send_notice(session: _Session, notice: String) =>

@@ -86,6 +86,19 @@ primitive _Profiles
     _Failure("Check the private Zulip profile and its HTTPS site.")
 
   fun parse(text: String): _Profile ? =>
+    (let api, let defaults) = _ini(text)?
+    let ca = try _field(api, defaults, "cert_bundle")? end
+    _Profile(
+      _field(api, defaults, "site")?,
+      _field(api, defaults, "email")?,
+      _field(api, defaults, "key")?,
+      ca)?
+
+  fun identity(text: String): (String, String) ? =>
+    (let api, let defaults) = _ini(text)?
+    (_field(api, defaults, "site")?, _field(api, defaults, "email")?)
+
+  fun _ini(text: String): (Map[String, String], Map[String, String]) ? =>
     var pos: USize = 0
     while pos < text.size() do
       (let rune, let width) = text.utf32(pos.isize())?
@@ -140,13 +153,7 @@ primitive _Profiles
         fields(name) = _trim(line.substring(sep + 1))?
       end
     end
-    let api = sections("api")?
-    let ca = try _field(api, defaults, "cert_bundle")? end
-    _Profile(
-      _field(api, defaults, "site")?,
-      _field(api, defaults, "email")?,
-      _field(api, defaults, "key")?,
-      ca)?
+    (sections("api")?, defaults)
 
   fun _field(
     api: Map[String, String] box,

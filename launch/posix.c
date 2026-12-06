@@ -25,7 +25,8 @@ int main(int argc, char **argv)
   char *base = strrchr(listener, '/');
   if (!base) return 1;
   ++base;
-  int agy = strcmp(base, "zulip-agy") == 0;
+  const char *mode = strcmp(base, "zulip-agy") == 0 ? "--launch-agy" :
+    strcmp(base, "zulip-enroll") == 0 ? "--launch-enroll" : "--launch-codex";
   if (sizeof "zulip-mention-listener" > sizeof listener - (size_t)(base - listener)) return 1;
   strcpy(base, "zulip-mention-listener");
 
@@ -33,9 +34,13 @@ int main(int argc, char **argv)
   if (sigaction(SIGPIPE, NULL, &action) < 0) return 1;
   char count[32];
   snprintf(count, sizeof count, "%d", argc - 1);
-  char *args[8] = {listener, agy ? "--launch-agy" : "--launch-codex", count,
-                    action.sa_handler == SIG_IGN ? "ignore" : "default", NULL};
-  for (int i = 1; i < argc && i <= 3; ++i) {
+  char **args = calloc((size_t)argc + 4, sizeof *args);
+  if (!args) return 1;
+  args[0] = listener;
+  args[1] = (char *)mode;
+  args[2] = count;
+  args[3] = action.sa_handler == SIG_IGN ? "ignore" : "default";
+  for (int i = 1; i < argc; ++i) {
     size_t length = strlen(argv[i]) + sizeof "arg=";
     args[i + 3] = malloc(length);
     if (!args[i + 3]) return 1;

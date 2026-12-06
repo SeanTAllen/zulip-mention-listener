@@ -4,7 +4,7 @@ The executable starts in `cmd/`. The Pony code in `listener/` reads the profile,
 
 ## Session and profile
 
-Claude Code starts one monitor per interactive Claude process from [the monitor configuration](monitors/monitors.json). The monitor runs `bin/zulip-mention-listener --claude`. The plugin’s session hooks record the active conversation for that process. The monitor discards its pending request and registers a fresh queue when the active conversation changes. The enrollment helper and the listener independently locate the same profile. Both take the SHA-256 digest of the UTF-8 string `claude:<session-id>` and use its lowercase hexadecimal form in the path below.
+Claude Code starts one monitor per interactive Claude process from [the monitor configuration](monitors/monitors.json). The monitor runs `bin/zulip-mention-listener --claude`. The plugin’s session hooks record the active conversation for that process. The monitor discards its pending request and registers a fresh queue when the active conversation changes. The enrollment command and the listener locate the same profile. Both take the SHA-256 digest of the UTF-8 string `claude:<session-id>` and use its lowercase hexadecimal form in the path below.
 
 ```text
 ~/.config/pony-zulip/sessions/<digest>/zuliprc
@@ -14,7 +14,13 @@ The session ID comes from `CLAUDE_CODE_SESSION_ID`. Two Claude sessions in the s
 
 The executable also accepts `--profile PATH` for immediate use with a bot profile. With `--codex THREAD_ID`, it waits for the profile with the digest of `codex:<thread-id>`. It prints notices to its caller. Both the Codex launcher and the diagnostic probe use this mode.
 
-### Codex launcher
+## Enrollment
+
+The packaged `zulip-enroll` command runs the listener’s Pony enrollment client. Setup uses the caller’s OpenSSH configuration to register the environment’s Ed25519 public key. The registration service returns the broker address and host key. A separate SSH connection pins that host key and presents only the environment key. The client verifies the environment and Zulip site before it saves the endpoint. OpenSSH supplies host verification, SSH agent support, and interactive authentication for the setup connection.
+
+Each session has a random capability. The client saves it before contacting the broker. A retry uses the same capability even if the first reply was lost. The client verifies the returned identity before replacing the private profile. Setup and session locks use the same files and OS locking operations as the previous client.
+
+## Codex launcher
 
 `bin/zulip-codex` starts a private Codex app server for each terminal. The server uses the caller's Codex home. On Linux and macOS, the terminal connects through a Unix socket in a private directory. On Windows, it connects through a loopback socket with a bearer token. Two terminals can use the same checkout and Codex settings while listening for different bots.
 
@@ -26,7 +32,7 @@ The launcher entry points preserve literal arguments before the Pony runtime rea
 
 On Unix, the launcher executes the terminal in the foreground process. A detached guardian owns the private directory. It watches the foreground process and the private server group leader with Linux process file descriptors or macOS kqueue. When either exits, the guardian sends `SIGTERM` to the group. It gives the processes two seconds to exit, sends `SIGKILL`, reaps the group leader, and removes the socket and directory. The leader's PID stays reserved until the final signal. If Codex itself requires `SIGKILL`, an inactive socket and lock can remain in its per-user daemon directory. Zulip messages sent while the listener is down stay in Zulip. Codex can process a notice it already accepted after the terminal exits or when the user resumes the thread.
 
-### Antigravity CLI
+## Antigravity CLI
 
 Antigravity starts `bin/zulip-agy` as a daemon through its `run_command` tool. The daemon takes a lock for the conversation before it runs `zulip-enroll --session "antigravity:<conversation UUID>"`. This prevents a second daemon from enrolling or listening for the same conversation at the same time. The helper returns the private profile path. The daemon reads that profile and registers its own Zulip event queue.
 
@@ -58,7 +64,7 @@ If Zulip returns HTTP 401, the listener reads the profile again. The site and bo
 
 ## Test boundaries
 
-`make test` builds the listener and runs its PonyTest suite. It also runs the Python process tests against the compiled executable. When the enrollment helper is installed, a separate test checks that the helper and listener use the same profile paths.
+`make test` builds the listener and runs its PonyTest suite. It also runs the Python process tests against the compiled executable. The enrollment tests register a disposable environment, resume sessions, and check that both listeners authenticate with the saved profiles.
 
 Use `make contract` to check the executable's command-line behavior against local fixtures. Both `make contract` and `make acceptance` use the executable already in the checkout.
 

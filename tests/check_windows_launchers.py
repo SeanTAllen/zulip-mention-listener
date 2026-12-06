@@ -177,8 +177,15 @@ class WindowsLaunchers(ScriptedZulip):
 
     def agy_fixture(self, home):
         write_profile(home / "fixture.zuliprc", self.site, ca=self.cert)
-        helper = home / ".agents/skills/zulip/zulip-enroll.py"
-        helper.parent.mkdir(parents=True)
+        install = home / "listener bin"
+        install.mkdir()
+        for name in ("zulip-agy.exe", "zulip-mention-listener.exe"):
+            shutil.copy2(BIN / name, install)
+        for dll in BIN.glob("*.dll"):
+            shutil.copy2(dll, install)
+        self.agy = install / "zulip-agy.exe"
+        shutil.copy2(FIXTURE, install / "zulip-enroll.exe")
+        helper = install / "zulip-enroll.py"
         helper.write_text(
             "import json, os, sys, time\nfrom pathlib import Path\n"
             "with open('enrollments', 'a') as f: print(json.dumps(sys.argv[1:]), file=f)\n"
@@ -214,7 +221,7 @@ class WindowsLaunchers(ScriptedZulip):
             cwd.mkdir()
             shutil.copy2(home / "fixture.zuliprc", cwd)
             name = '- Windows 雪 "quoted" & bot' + chr(92)
-            result = subprocess.run([BIN / "zulip-agy.exe", name], env=dict(env, READ_INPUT="1", SEND_STATUS="7", LEAVE_CHILD="1"),
+            result = subprocess.run([self.agy, name], env=dict(env, READ_INPUT="1", SEND_STATUS="7", LEAVE_CHILD="1"),
                                     cwd=cwd, input="enrollment input", capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertIn("confirm notice delivery", result.stderr)
@@ -230,7 +237,7 @@ class WindowsLaunchers(ScriptedZulip):
             self.server.actions = [(200, {"is_bot": True, "user_id": 21}),
                                    (200, {"queue_id": "q", "last_event_id": -1}),
                                    (200, {"events": [message_event(20, 301), message_event(21, 302)]}), (418, {})]
-            result = subprocess.run([BIN / "zulip-agy.exe", "A bot"], cwd=work, env=env,
+            result = subprocess.run([self.agy, "A bot"], cwd=work, env=env,
                                     capture_output=True, text=True, timeout=15)
             self.assertIn("HTTP 418", result.stderr)
             calls = [json.loads(line) for line in (home / "deliveries").read_text().splitlines()]
@@ -245,7 +252,7 @@ class WindowsLaunchers(ScriptedZulip):
                                    (200, {"queue_id": "q", "last_event_id": -1}),
                                    (200, {"events": [message_event(20, 301), message_event(21, 302)]})]
             start = time.monotonic()
-            result = subprocess.run([BIN / "zulip-agy.exe", "-.5"], cwd=home, env=dict(env, SLOW_SEND="1"),
+            result = subprocess.run([self.agy, "-.5"], cwd=home, env=dict(env, SLOW_SEND="1"),
                                     capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertGreaterEqual(time.monotonic() - start, 20)
@@ -257,7 +264,7 @@ class WindowsLaunchers(ScriptedZulip):
         with tempfile.TemporaryDirectory() as work:
             home = Path(work)
             env = self.agy_fixture(home)
-            start = [BIN / "zulip-agy.exe"]
+            start = [self.agy]
             for args in (["-h"], ["--help"]):
                 result = subprocess.run(start + args, env=env, cwd=work, capture_output=True, timeout=10)
                 self.assertEqual(result.returncode, 0)
@@ -290,7 +297,7 @@ class WindowsLaunchers(ScriptedZulip):
             directory.mkdir(parents=True)
             with (directory / f"agy-{THREAD}.lock").open("a+b") as lock:
                 msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-                result = subprocess.run([BIN / "zulip-agy.exe", "Bot"], env=env, cwd=work, capture_output=True, timeout=10)
+                result = subprocess.run([self.agy, "Bot"], env=env, cwd=work, capture_output=True, timeout=10)
                 self.assertIn(b"already", result.stderr)
                 self.assertFalse((home / "enrollments").exists())
 
@@ -310,7 +317,7 @@ class WindowsLaunchers(ScriptedZulip):
                 "  os.kill(child.pid, signal.CTRL_BREAK_EVENT)\n"
                 "  if child.wait(timeout=8) == 0: raise RuntimeError('Interrupted enrollment reported success')\n"
                 " finally: child.kill()\n")
-            result = subprocess.run([sys.executable, driver, BIN / "zulip-agy.exe"], env=dict(env, HOLD="1"),
+            result = subprocess.run([sys.executable, driver, self.agy], env=dict(env, HOLD="1"),
                                     cwd=work, creationflags=subprocess.CREATE_NEW_CONSOLE, capture_output=True, timeout=25)
             self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -318,7 +325,7 @@ class WindowsLaunchers(ScriptedZulip):
         with tempfile.TemporaryDirectory() as work:
             home = Path(work)
             env = self.agy_fixture(home)
-            start = [BIN / "zulip-agy.exe", "Same bot"]
+            start = [self.agy, "Same bot"]
             with subprocess.Popen(start, cwd=work, env=dict(env, HOLD="1"), stderr=subprocess.PIPE) as first:
                 try:
                     deadline = time.monotonic() + 12

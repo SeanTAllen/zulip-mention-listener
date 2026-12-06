@@ -1,6 +1,8 @@
 use "collections"
 use "crypto"
 
+use @SetEnvironmentVariableA[I32](name: Pointer[U8] tag, value: Pointer[U8] tag)
+  if windows
 use @GetLastError[U32]() if windows
 use @SetConsoleMode[I32](handle: USize, mode: U32) if windows
 
