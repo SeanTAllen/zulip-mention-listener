@@ -9,6 +9,7 @@ All notable changes to this project will be documented in this file. This projec
 
 ### Added
 
+- Include the Zulip enrollment client in listener releases ([PR #36](https://github.com/SeanTAllen/zulip-mention-listener/pull/36))
 
 ### Changed
 
