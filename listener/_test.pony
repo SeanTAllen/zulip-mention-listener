@@ -8,6 +8,7 @@ actor \nodoc\ Main is TestList
     test(_ProfileSyntax)
     test(_OriginValidation)
     test(_MentionShapes)
+    test(_ResponsePolicy)
     test(_DelayPolicy)
     test(_CodexUpgradeContract)
     test(_CodexFragmentContract)
@@ -70,11 +71,15 @@ class \nodoc\ iso _MentionShapes is UnitTest
       [
         personal; personal + personal; group + personal
         ("<blockquote>Joe</blockquote>" + personal)
+        "<span hidden class='user-mention' data-user-id='21'>x</span>"
+        "<span data-user-id='21' hidden class='user-mention'>x</span>"
         "<SPAN data-user-id='2&#49;' CLASS='other user-mention'>text</SPAN>"
       ].values()
     do h.assert_true(_Mention(21)(html)?) end
     for html in
       [
+        "<span class data-user-id='21'>x</span>"
+        "<span class='user-mention' data-user-id>x</span>"
         group; "<span data-user-id='*' class='user-mention'>@all</span>"
         "<span data-user-id='210' class='user-mention'>x</span>"
         "<span data-user-id='21' class='other-user-mention'>x</span>"
@@ -89,6 +94,35 @@ class \nodoc\ iso _MentionShapes is UnitTest
     | let f: _Failure =>
       h.assert_eq[String]("Zulip returned invalid message flags.", f.message)
     else h.fail("Expected invalid flags") end
+
+class \nodoc\ iso _ResponsePolicy is UnitTest
+  fun name(): String => "transport/http-status-and-transfer-result"
+
+  fun apply(h: TestHelper) ? =>
+    for read_400 in [false; true].values() do
+      let response = _Response(read_400)
+      for (http, keep) in
+        [ as (I32, Bool): (0, true); (299, true); (300, false); (399, false)
+          (400, read_400); (401, false); (428, false); (429, true)
+          (430, false)].values()
+      do
+        h.assert_eq[Bool](keep, response.wants_body(http))
+        h.assert_eq[I32](http, response.finish(0, http) as I32)
+        if keep then
+          h.assert_true(response.finish(-1, http) is _Interrupted)
+        else
+          h.assert_eq[I32](http, response.finish(-1, http) as I32)
+        end
+      end
+      for (transfer, diagnostic) in
+        [ as (I32, String): (-2, "Zulip TLS certificate verification failed.")
+          (-3, "Check the Zulip certificate bundle.")
+          (-4, "Cannot initialize the HTTPS client.")].values()
+      do
+        h.assert_eq[String](
+          diagnostic, (response.finish(transfer, 403) as _Failure).message)
+      end
+    end
 
 class \nodoc\ iso _DelayPolicy is UnitTest
   fun name(): String => "queues/retry-and-expiry"

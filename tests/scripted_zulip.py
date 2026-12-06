@@ -23,6 +23,12 @@ GROUP = '<span class="user-group-mention" data-user-group-id="21">@Bots</span>'
 TEST_KEY = "fake-secret-for-test"
 
 
+def transport_env(**settings):
+    keys = {"all_proxy", "http_proxy", "https_proxy", "no_proxy", "ssl_cert_file", "ssl_cert_dir"}
+    env = {k: v for k, v in os.environ.items() if k.lower() not in keys}
+    return {**env, **settings}
+
+
 def message_event(event_id=20, message_id=631, content=PERSONAL):
     return {
         "id": event_id, "type": "message", "flags": ["mentioned"],
@@ -50,6 +56,7 @@ class _Endpoint(http.server.BaseHTTPRequestHandler):
         self.respond()
 
     def respond(self):
+        self.server.user_agent = self.headers.get("User-Agent")
         path = urllib.parse.urlsplit(self.path)
         form = path.query or self.rfile.read(int(self.headers.get("Content-Length", 0))).decode()
         params = dict(urllib.parse.parse_qsl(form))
@@ -120,6 +127,13 @@ class ScriptedZulip(unittest.TestCase):
 
         cls.server = start_server(cls.addClassCleanup, ctx)
         cls.site = cls.server.site
+
+    def unrelated_ca(self):
+        other = self.folder / "other-ca.pem"
+        subprocess.run([OPENSSL, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                        "-keyout", str(self.folder / "other-key.pem"), "-out", str(other),
+                        "-subj", "/CN=Other CA"], check=True, capture_output=True, timeout=15)
+        return other
 
     def setUp(self):
         self.server.feature_level = 370

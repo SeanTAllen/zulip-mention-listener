@@ -7,10 +7,13 @@ import select
 import signal
 import socket
 import subprocess
+import sys
 import threading
 import time
+import unittest
 
-from scripted_zulip import EXECUTABLE, GROUP, PERSONAL, TEST_KEY, ScriptedZulip, message_event, start_server, write_profile
+from https_proxy import connect_proxy
+from scripted_zulip import EXECUTABLE, GROUP, OPENSSL, PERSONAL, TEST_KEY, ScriptedZulip, message_event, start_server, transport_env, write_profile
 
 
 ROTATED_KEY = "fixture-rotated-credential"
@@ -488,6 +491,69 @@ class ExecutableContract(ScriptedZulip):
         self.assertEqual(plaintext.seen, [])
         self.assertEqual(self.notices, [])
 
+    def test_https_proxy_selection(self):
+        port = self.server.server_port
+        route, requests = connect_proxy(self.addCleanup, port)
+        expected_auth = "Basic " + base64.b64encode(f"test@example.com:{TEST_KEY}".encode()).decode()
+        cases = [({"HTTPS_PROXY": route}, True), ({"https_proxy": route}, True),
+                 ({"https_proxy": route, "no_proxy": "localhost"}, False),
+                 ({"ALL_PROXY": route}, False)]
+        if os.name != "nt":
+            cases += [({"https_proxy": "", "HTTPS_PROXY": route}, False),
+                      ({"https_proxy": route, "HTTPS_PROXY": "http://127.0.0.1:0"}, True)]
+        for settings, tunneled in cases:
+            with self.subTest(settings=settings):
+                requests.clear()
+                self.server.seen.clear()
+                result = subprocess.run([EXECUTABLE, "--profile", self.path], env=transport_env(**settings),
+                                        capture_output=True, text=True, timeout=12)
+                self.assertIn("HTTP 418", result.stderr)
+                self.assertEqual(self.server.seen, [("GET", "/api/v1/users/me", {}, expected_auth)])
+                self.assertEqual(requests, [(f"localhost:{port}", None)] if tunneled else [])
+                self.assertEqual(self.server.user_agent, "zulip-mention-listener/0.1")
+
+    def test_profile_ca_overrides_environment(self):
+        other = self.unrelated_ca()
+        missing = self.folder / "missing-ca.pem"
+        for profile, ambient, diagnostic in [(self.cert, missing, "HTTP 418"),
+                                             (other, self.cert, "certificate verification"),
+                                             (missing, self.cert, "Check the Zulip certificate bundle")]:
+            with self.subTest(profile=profile):
+                self.server.seen.clear()
+                write_profile(self.path, self.site, ca=profile)
+                result = subprocess.run([EXECUTABLE, "--profile", self.path],
+                                        env=transport_env(SSL_CERT_FILE=str(ambient),
+                                                          SSL_CERT_DIR=str(self.folder / "missing-ca-directory")),
+                                        capture_output=True, text=True, timeout=12)
+                self.assertIn(diagnostic, result.stderr)
+                self.assertEqual(len(self.server.seen), int(profile == self.cert))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "OpenSSL hashed CA directory")
+    def test_environment_ca_directory(self):
+        ca_dir = self.folder / "hashed-ca"
+        ca_dir.mkdir()
+        subject = subprocess.check_output([OPENSSL, "x509", "-noout", "-subject_hash", "-in", self.cert],
+                                          text=True).strip()
+        (ca_dir / (subject + ".0")).write_bytes(self.cert.read_bytes())
+        other = self.unrelated_ca()
+        for profile_ca, files in [(None, {}), (None, {"SSL_CERT_FILE": str(other)}), (other, {})]:
+            with self.subTest(profile_ca=profile_ca, files=files):
+                write_profile(self.path, self.site, ca=profile_ca)
+                self.server.seen.clear()
+                result = subprocess.run([EXECUTABLE, "--profile", self.path],
+                                        env=transport_env(SSL_CERT_DIR=str(ca_dir), **files),
+                                        capture_output=True, text=True, timeout=12)
+                expected = "HTTP 418" if profile_ca is None else "certificate verification"
+                self.assertIn(expected, result.stderr)
+                self.assertEqual(len(self.server.seen), int(profile_ca is None))
+
+    def test_large_event_body_preserves_html_attributes(self):
+        span = "<span unused data-user-id='21' other class='user-mention'>bot</span>"
+        event = message_event(content="<blockquote>" + PERSONAL + "</blockquote>" + span)
+        self.listen([(200, {"is_bot": True, "user_id": 21}), (200, {"queue_id": "q", "last_event_id": -1}),
+                     (200, {"padding": "x" * 262144, "events": [event]})])
+        self.assertEqual(self.notices, [f"Zulip mention: {self.site}/#narrow/id/631"])
+
     def test_untrusted_certificate(self):
         write_profile(self.path, self.site)
         self.assertIn("certificate verification", self.listen([]))
@@ -539,7 +605,7 @@ class ExecutableContract(ScriptedZulip):
 
     def test_default_ca_file_from_environment(self):
         write_profile(self.path, self.site)
-        env = dict(os.environ, SSL_CERT_FILE=str(self.cert))
+        env = transport_env(SSL_CERT_FILE=str(self.cert))
         result = subprocess.run([EXECUTABLE, "--profile", self.path], env=env,
                                 capture_output=True, text=True, timeout=5)
         self.assertEqual(result.returncode, 1)

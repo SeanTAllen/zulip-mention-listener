@@ -4,11 +4,16 @@ use "lib:ssl"
 use "lib:crypto"
 use "lib:xml2"
 
+use @getenv[Pointer[U8]](name: Pointer[U8] tag)
 use @zml_request[I32](url: Pointer[U8] tag, auth: Pointer[U8] tag,
-  ca: Pointer[U8] tag, form: Pointer[U8] tag, read_bad_request: I32,
-  append: Pointer[None],
-  body: String ref, bound: I32, check: Pointer[None],
-  context: (_BindingProgress | None))
+  form: Pointer[U8] tag, proxy: Pointer[U8] tag, ca_file: Pointer[U8] tag,
+  ca_dir: Pointer[U8] tag, clear_ca_dir: I32, native_ca: I32,
+  agent: Pointer[U8] tag, connect_seconds: ILong, stall_seconds: ILong,
+  min_rate: ILong, append: @{(Pointer[U8], USize, USize, _Response ref): USize},
+  accept: @{(_Response ref, I32): I32},
+  state: _Response ref, bound: I32,
+  progress: @{(_BindingProgress ref, I64, I64, I64, I64): I32},
+  selection: (_BindingProgress | None), http: Pointer[I32])
 use @zml_write_line[None](diagnostic: I32, text: Pointer[U8] tag)
 use @zml_watch_stdout[I32]()
 
@@ -25,36 +30,68 @@ primitive _Transport
     : (_RequestStatus, String)
   =>
     let url: String = profile.site + "/api/v1/" + target
-    var status: I32 = 0
-    let response: String =
+    let proxy: String =
+      match _env("https_proxy")
+      | let lower: String => lower
+      else
+        match _env("HTTPS_PROXY")
+        | let upper: String => upper
+        else "" end
+      end
+    let ca_file =
+      match profile.ca
+      | let file: String => file
+      else _nonempty_env("SSL_CERT_FILE") end
+    let ca_dir = if profile.ca is None then _nonempty_env("SSL_CERT_DIR") end
+    let native_ca: I32 =
+      ifdef windows then
+        if (ca_file is None) and (ca_dir is None) then 1 else 0 end
+      else 0 end
+    var result: _RequestStatus = _Interrupted
+    let body: String =
       recover val
+        let response = _Response(read_bad_request)
         let progress =
           match selection
           | let s: _BindingSelection => _BindingProgress(s)
           end
-        let body = String
-        status =
+        var http: I32 = 0
+        let transfer =
           @zml_request(
             url.cstring(),
             profile.authorization.cstring(),
-            _pointer(profile.ca),
             _pointer(form),
-            if read_bad_request then 1 else 0 end,
-            addressof _Transport._write,
-            body,
+            proxy.cstring(),
+            _pointer(ca_file),
+            _pointer(ca_dir),
+            if profile.ca is None then 0 else 1 end,
+            native_ca,
+            "zulip-mention-listener/0.1".cstring(),
+            90,
+            90,
+            1,
+            addressof _Response._write,
+            addressof _Response._accept,
+            response,
             if selection is None then 0 else 1 end,
             addressof _Transport._changed,
-            progress)
-        body
+            progress,
+            addressof http)
+        result = response.finish(transfer, http)
+        response.body
       end
-    let result: _RequestStatus =
-      match status
-      | -1 => _Interrupted
-      | -2 => _Failure("Zulip TLS certificate verification failed.")
-      | -3 => _Failure("Check the Zulip certificate bundle.")
-      | -4 => _Failure("Cannot initialize the HTTPS client.")
-      else status end
-    (result, response)
+    (result, body)
+
+  fun _env(name: String): (String | None) =>
+    recover val
+      let value = @getenv(name.cstring())
+      if not value.is_null() then String.copy_cstring(value) end
+    end
+
+  fun _nonempty_env(name: String): (String | None) =>
+    match _env(name)
+    | let s: String if s.size() > 0 => s
+    end
 
   fun _pointer(value: (String | None)): Pointer[U8] tag =>
     match value
@@ -62,13 +99,48 @@ primitive _Transport
     else Pointer[U8]
     end
 
-  fun @_changed(progress: _BindingProgress ref): I32 =>
+  fun @_changed(
+    progress: _BindingProgress ref,
+    dl_total: I64,
+    dl_now: I64,
+    ul_total: I64,
+    ul_now: I64)
+    : I32
+  =>
     if progress.changed() then 1 else 0 end
 
-  fun @_write(data: Pointer[U8], size: USize, count: USize, body: String ref):
-    USize =>
+class _Response
+  let body: String ref = String
+  let _read_bad_request: Bool
+
+  new create(read_bad_request: Bool) => _read_bad_request = read_bad_request
+
+  fun wants_body(status: I32): Bool =>
+    (status < 300) or (status == 429) or
+      (_read_bad_request and (status == 400))
+
+  fun finish(transfer: I32, http: I32): _RequestStatus =>
+    match transfer
+    | 0 => http
+    | -2 => _Failure("Zulip TLS certificate verification failed.")
+    | -3 => _Failure("Check the Zulip certificate bundle.")
+    | -4 => _Failure("Cannot initialize the HTTPS client.")
+    else
+      if wants_body(http) then _Interrupted else http end
+    end
+
+  fun @_accept(response: _Response ref, status: I32): I32 =>
+    if response.wants_body(status) then 1 else 0 end
+
+  fun @_write(
+    data: Pointer[U8],
+    size: USize,
+    count: USize,
+    response: _Response ref)
+    : USize
+  =>
     let len = size * count
-    body.append(String.copy_cpointer(data, len))
+    response.body.append(String.copy_cpointer(data, len))
     len
 
 class _BindingProgress
