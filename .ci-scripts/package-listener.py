@@ -1,10 +1,8 @@
 import argparse
-import hashlib
 import json
 from pathlib import Path
 import shutil
 import tempfile
-import urllib.request
 
 
 def package_windows_launchers(binaries, native):
@@ -13,13 +11,6 @@ def package_windows_launchers(binaries, native):
         shutil.copy2(Path("windows") / f"{launcher}.py", binaries)
     shutil.copy2(Path("windows/zulip_windows.py"), binaries)
     shutil.copy2(Path("windows/zulip-listener.ps1"), binaries)
-    wheel = "websockets-15.0.1-py3-none-any.whl"
-    url = "https://files.pythonhosted.org/packages/fa/a8/5b41e0da817d64113292ab1f8247140aac61cbf6cfd085d6a0fa77f4984f/"
-    with urllib.request.urlopen(url + wheel, timeout=60) as response:
-        data = response.read()
-    if hashlib.sha256(data).hexdigest() != "f7a866fbc1e97b5c617ee4116daaa09b722101d4a3c170c787450ba409f9736f":
-        raise ValueError("Unexpected websockets wheel digest")
-    (binaries / "websockets.zip").write_bytes(data)
 
 
 def package(target, version):

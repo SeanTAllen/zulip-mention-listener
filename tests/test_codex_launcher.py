@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import select
 import shutil
 import signal
 import socket
@@ -12,6 +13,7 @@ import time
 import unittest
 import uuid
 
+from codex_socket_fixture import Observer
 from process_status import process_running
 from scripted_zulip import EXECUTABLE
 
@@ -39,41 +41,14 @@ def fake_program():
 
     if any("realm.example" in arg for arg in args):
         record("notice-in-argv", program)
-    if program == "jq":
-        os.execv(Path(sys.argv[0]).with_name("real-jq"), sys.argv)
-    elif program == "websocat":
-        record_process("observer")
-        request = json.loads(input())
-        assert request["method"] == "initialize"
-        path = args[-1].removeprefix("ws-c:unix:")
-        with socket.socket(socket.AF_UNIX) as client:
-            client.connect(path)
-            record("handshake", request["id"])
-            if Path("reject").exists():
-                print(json.dumps({"id": request["id"], "error": {"code": -1}}), flush=True)
-                return
-            print(json.dumps({"id": request["id"], "result": {}}), flush=True)
-            assert json.loads(input())["method"] == "initialized"
-            while not Path("tui").exists():
-                time.sleep(0.01)
-            for event in json.loads(Path("events").read_text()):
-                print(json.dumps(event), flush=True)
-            if Path("close-observer").exists():
-                return
-            for index, line in enumerate(sys.stdin, start=1):
-                request = json.loads(line)
-                record(f"request-{index}", request)
-                if Path("block-queue").exists():
-                    continue
-                response = {"result": {}}
-                if Path("reject-queue").exists():
-                    response = {"error": {"code": -1, "message": "queue unavailable"}}
-                print(json.dumps({"id": 999, "result": {}}), flush=True)
-                print(json.dumps({"id": request["id"], **response}), flush=True)
-            record("requests-ended", True)
-    elif program == "zulip-mention-listener":
+    if program == "zulip-mention-listener":
+        if args[0] == "--codex-worker":
+            record_process("observer")
+            os.execv(EXECUTABLE, [sys.argv[0], *args])
         record_process("listener")
         for line in json.loads(Path("lines").read_text()):
+            if line.startswith(("Zulip mention: ", "Zulip topic reply: ")):
+                assert sys.stdin.buffer.read(1) == b"+"
             print(line, flush=True)
         if Path("end-listener").exists():
             sys.exit(1)
@@ -91,6 +66,57 @@ def fake_program():
             server.bind(args[args.index("--listen") + 1].removeprefix("unix://"))
             server.listen()
             record_process("server")
+            connection, _ = server.accept()
+            observer = Observer(connection)
+            try:
+                request = observer.request()
+                assert request["method"] == "initialize"
+                record("handshake", request["id"])
+                if Path("reject").exists():
+                    observer.send({"id": request["id"], "error": {"code": -1}})
+                else:
+                    observer.send({"id": request["id"], "result": {}})
+                    assert observer.request()["method"] == "initialized"
+                    while not Path("tui").exists():
+                        time.sleep(0.01)
+                    for event in json.loads(Path("events").read_text()):
+                        observer.send(event)
+                    if not Path("close-observer").exists():
+                        index = 0
+                        first_id = None
+                        while True:
+                            request = observer.request()
+                            index += 1
+                            record(f"request-{index}", request)
+                            if Path("stale-queue").exists() and index == 2:
+                                observer.send({"id": first_id, "result": {}})
+                                if select.select([connection], [], [], 0.6)[0]:
+                                    record("premature-request", observer.request())
+                                record("sent-stale", True)
+                                while not Path("allow-ack").exists():
+                                    time.sleep(0.01)
+                            if index == 1:
+                                first_id = request["id"]
+                            if Path("block-queue").exists():
+                                if Path("send-traffic").exists():
+                                    while True:
+                                        try:
+                                            observer.send({"method": "other"})
+                                        except (BrokenPipeError, ConnectionResetError):
+                                            raise EOFError from None
+                                        if select.select([connection], [], [], 0.2)[0]:
+                                            index += 1
+                                            record(f"request-{index}", observer.request())
+                                continue
+                            response = {"result": {}}
+                            if Path("reject-queue").exists():
+                                response = {"error": {"code": -1, "message": "queue unavailable"}}
+                            observer.send({"id": 999, "result": {}})
+                            observer.send({"id": request["id"], **response})
+            except (EOFError, ConnectionResetError, BrokenPipeError):
+                record("requests-ended", True)
+            finally:
+                observer.close()
             while True:
                 signal.pause()
     elif args[0] == "queue":
@@ -127,8 +153,7 @@ class CodexLauncher(unittest.TestCase):
             shutil.copy2(BIN / name, directory)
         if sys.platform == "darwin":
             shutil.copy2(BIN / "zulip-darwin.py", directory)
-        (directory / "real-jq").symlink_to(shutil.which("jq"))
-        for name in ("codex", "zulip-mention-listener", "websocat", "jq"):
+        for name in ("codex", "zulip-mention-listener"):
             fake = directory / name
             fake.write_text(
                 f"#!{sys.executable}\nimport sys\n"
@@ -223,33 +248,40 @@ class CodexLauncher(unittest.TestCase):
         for name, pid in self.processes().items():
             self.wait_for(lambda: not process_running(pid), f"{name} process {pid} to stop")
 
-    @unittest.skipUnless(shutil.which("websocat"), "requires the real websocat")
     def test_large_codex_message(self):
-        self.launch(events=[started()])
-        args = self.await_file("observer")["args"]
+        notice = "Zulip mention: https://realm.example/#narrow/id/57"
         event = started()
         event["params"]["thread"]["preview"] = ""
         event["params"]["thread"]["preview"] = "x" * (115721 - len(json.dumps(event)))
-        frames = [json.dumps(event), json.dumps(status(THREAD, "idle"))]
-        source = self.work / "frames"
-        source.write_text("\n".join(frames) + "\n")
-        endpoint = self.work / "frames.sock"
-        with subprocess.Popen(["websocat", "--oneshot", "-u", "-t", "-B", "1048576",
-                               "--linemode-strip-newlines", f"readfile:{source}", f"ws-u:unix-l:{endpoint.name}"],
-                              cwd=self.work) as server:
-            try:
-                self.wait_for(endpoint.is_socket, "fixture socket")
-                with (self.work / "received").open("w+") as output:
-                    with subprocess.Popen(["websocat", *args[:-1], f"ws-c:unix:{endpoint.name}"], cwd=self.work,
-                                          stdin=subprocess.PIPE, stdout=output) as observer:
-                        try:
-                            self.assertEqual(observer.wait(timeout=5), 0)
-                        finally:
-                            observer.kill()
-                    output.seek(0)
-                    self.assertEqual([json.loads(line) for line in output if line.strip()], [event, status(THREAD, "idle")])
-            finally:
-                server.kill()
+        irrelevant = {"params": {"text": "y" * 1_500_000}, "method": "item/output"}
+        self.launch(events=[irrelevant, event], lines=[notice])
+        self.assert_request(1, notice)
+
+    def test_final_notices_are_delivered_before_listener_exit(self):
+        notices = [f"Zulip mention: https://realm.example/#narrow/id/{i}" for i in (3, 4)]
+        self.launch(events=[started()], lines=notices, flags=["end-listener"])
+        for i, notice in enumerate(notices, start=1):
+            self.assert_request(i, notice)
+        self.assert_forwarding_stopped()
+
+    def test_stale_ack_does_not_release_the_next_notice(self):
+        notices = [f"Zulip mention: https://realm.example/#narrow/id/{i}" for i in (3, 4, 5)]
+        self.launch(events=[started()], lines=notices, flags=["stale-queue"])
+        self.await_file("sent-stale")
+        self.assertFalse((self.work / "premature-request").exists())
+        self.assertNotEqual(self.record("request-1")["id"], self.record("request-2")["id"])
+        (self.work / "allow-ack").touch()
+        self.assert_request(3, notices[2])
+
+    def test_oversized_listener_line_stops_forwarding(self):
+        self.launch(events=[started()], lines=["Zulip mention: https://" + "x" * 70000])
+        self.assert_forwarding_stopped()
+        self.assertIn("oversized notice", self.stderr())
+
+    def test_invalid_selected_thread_keeps_tui(self):
+        self.launch(events=[started("invalid")])
+        self.assert_forwarding_stopped()
+        self.assertFalse((self.work / "listener").exists())
 
     def test_cli(self):
         for args, valid in ((["--help"], True), (["resume"], False),
@@ -267,7 +299,8 @@ class CodexLauncher(unittest.TestCase):
         second_notice = "Zulip topic reply: https://realm.example/#narrow/id/43"
         warning = "profile warning"
         self.launch(events=[status(OTHER, "idle"), started(OTHER, ephemeral=True),
-                            started(OTHER, source="subagent"), started(), started(OTHER)],
+                            started(OTHER, source="subagent"), started(OTHER, source=None),
+                            started(OTHER, source="x"*300), started(), started(OTHER)],
                     lines=[warning, notice, second_notice], flags=["spawn-grandchild"])
         self.await_file("grandchild")
         tui = self.await_file("tui")
@@ -319,7 +352,10 @@ class CodexLauncher(unittest.TestCase):
         endpoint = self.endpoint().removeprefix("unix://")
         with socket.socket(socket.AF_UNIX) as probe:
             probe.settimeout(2)
-            probe.connect(endpoint)
+            try:
+                probe.connect(endpoint)
+            except OSError as error:
+                self.fail(f"Cannot reach the app server ({error}). {self.stderr()}")
 
     def test_listener_failure_keeps_human_session_alive(self):
         self.launch(events=[started()], flags=["end-listener"])
@@ -337,7 +373,7 @@ class CodexLauncher(unittest.TestCase):
 
     def test_missing_queue_acknowledgement_stops_without_retry(self):
         notice = "Zulip mention: https://realm.example/#narrow/id/11"
-        self.launch(events=[started()], lines=[notice], flags=["block-queue"])
+        self.launch(events=[started()], lines=[notice], flags=["block-queue", "send-traffic"])
         self.assert_request(1, notice)
         self.assert_forwarding_stopped(timeout=25)
         self.assertIn("may already be queued", self.stderr())

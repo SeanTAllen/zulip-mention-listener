@@ -15,7 +15,7 @@ jobs:
       - name: Install native dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libcurl4-openssl-dev libxml2-dev libssl-dev patchelf jq util-linux
+          sudo apt-get install -y libcurl4-openssl-dev libxml2-dev libssl-dev patchelf util-linux
       - name: Install the latest ponyc release
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -81,18 +81,10 @@ jobs:
           echo '8391d67757496bfd14893eca6cbf0c96994bf2627566ff1f018f70600c9ef6b3  codex.tar.gz' | sha256sum --check
           mkdir codex-package
           tar -xzf codex.tar.gz -C codex-package
-          mkdir -p "$RUNNER_TEMP/test-tools"
-          curl -fsSL --retry 3 https://github.com/vi/websocat/releases/download/v1.14.1/websocat.x86_64-unknown-linux-musl -o test-tools/websocat
-          echo '66f8dd3a0394761556339117f8bb5123bddefd44e087af2a72ec22b0bd08d514  test-tools/websocat' | sha256sum --check
-          chmod +x test-tools/websocat
           docker build --tag zulip-codex-test - <<'DOCKERFILE'
           FROM python:3.14-trixie
-          RUN apt-get update && apt-get install -y --no-install-recommends jq && rm -rf /var/lib/apt/lists/*
           RUN pip install --no-cache-dir websockets==15.0.1
           DOCKERFILE
-      - name: Test large Codex messages with websocat
-        working-directory: tests
-        run: PATH="$RUNNER_TEMP/test-tools:$PATH" python3 -m unittest test_codex_launcher.CodexLauncher.test_large_codex_message
       - name: Test the Codex launcher against Zulip
         run: |
           echo '127.0.0.1 localhost.localdomain' | sudo tee -a /etc/hosts
@@ -103,10 +95,9 @@ jobs:
             --user "$(id -u):$(id -g)" --add-host localhost.localdomain:127.0.0.1 \
             --mount "type=bind,src=$PWD,dst=/work,readonly" \
             --mount "type=bind,src=$(dirname "$manifest"),dst=/opt/codex,readonly" \
-            --mount "type=bind,src=$RUNNER_TEMP/test-tools,dst=/opt/test-tools,readonly" \
             --mount "type=bind,src=$fixture,dst=$fixture,readonly" \
             --workdir /work --env HOME=/tmp --env CODEX_MENTION_PROBE_NAMESPACE=1 \
-            --env PATH=/opt/codex/bin:/opt/test-tools:/usr/local/bin:/usr/bin:/bin \
+            --env PATH=/opt/codex/bin:/usr/local/bin:/usr/bin:/bin \
             zulip-codex-test python tests/codex_launcher_acceptance.py "$fixture"
 
   agy-acceptance:

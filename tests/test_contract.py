@@ -2,6 +2,7 @@ import base64
 import hashlib
 import json
 import os
+import queue
 import select
 import signal
 import socket
@@ -70,6 +71,41 @@ class ExecutableContract(ScriptedZulip):
                                       (200, {"result": "success", "events": [message_event(message_id=value)]})])
                 self.assertIn("numeric ID", reason)
                 self.assertEqual(self.notices, [])
+
+    def test_codex_listener_waits_for_each_credit(self):
+        digest = hashlib.sha256(b"codex:credit-test").hexdigest()
+        profile = self.folder / ".config/pony-zulip/sessions" / digest / "zuliprc"
+        profile.parent.mkdir(parents=True)
+        write_profile(profile, self.site, ca=self.cert)
+        self.server.actions = [
+            (200, {"is_bot": True, "user_id": 21}),
+            (200, {"queue_id": "q", "last_event_id": -1}),
+            (200, {"events": [message_event(1, 631), message_event(2, 632)]}),
+        ]
+        env = dict(os.environ, HOME=str(self.folder), USERPROFILE=str(self.folder), ZML_CODEX_PIPE_CREDIT="1")
+        with subprocess.Popen([EXECUTABLE, "--codex", "credit-test"], env=env, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
+            lines = queue.Queue()
+
+            def read_output():
+                for line in process.stdout:
+                    lines.put(line.rstrip())
+
+            reader = threading.Thread(target=read_output)
+            reader.start()
+            try:
+                process.stdin.write("+")
+                process.stdin.flush()
+                self.assertEqual(lines.get(timeout=5), "Zulip mention: " + self.site + "/#narrow/id/631")
+                with self.assertRaises(queue.Empty):
+                    lines.get(timeout=0.4)
+                process.stdin.write("+")
+                process.stdin.flush()
+                self.assertEqual(lines.get(timeout=5), "Zulip mention: " + self.site + "/#narrow/id/632")
+            finally:
+                process.kill()
+                process.wait(5)
+                reader.join(5)
 
     def test_session_profiles_and_shutdown_during_poll(self):
         session = "shared-test-id"

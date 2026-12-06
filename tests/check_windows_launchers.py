@@ -73,6 +73,7 @@ class WindowsLaunchers(ScriptedZulip):
             home = Path(work)
             shutil.copy2(BIN / "zulip-codex.exe", home / "codex.exe")
             shutil.copy2(Path(__file__).with_name("windows_codex_fixture.py"), home / "codex.py")
+            shutil.copy2(Path(__file__).with_name("codex_socket_fixture.py"), home)
             env = dict(os.environ, HOME=work, USERPROFILE=work, FIXTURE_THREAD=THREAD,
                        PATH=work + os.pathsep + os.environ["PATH"])
             self.server.actions = [(200, {"is_bot": True, "user_id": 21}),

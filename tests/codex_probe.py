@@ -523,7 +523,7 @@ def diagnose(directory, shared):
             print(f"{kind}: stale notice first acknowledged on manual resume", flush=True)
 
 
-def enter_namespace(parser, realm, *, extra_tools=()):
+def enter_namespace(parser, realm):
     if os.environ.get("CODEX_MENTION_PROBE_NAMESPACE") != "1":
         for program in ("bwrap", "codex"):
             if not shutil.which(program):
@@ -541,21 +541,15 @@ def enter_namespace(parser, realm, *, extra_tools=()):
                 python_mounts.extend(["--ro-bind", str(path), str(path)])
         import websockets
         websocket_package = str(Path(websockets.__file__).resolve().parent)
-        mounts = []
-        for name in extra_tools:
-            path = shutil.which(name)
-            if path is None:
-                parser.error(f"{name} must be on PATH")
-            mounts.extend(["--ro-bind", str(Path(path).resolve()), f"/mnt/tools/{name}"])
         command = ["bwrap", "--die-with-parent", "--unshare-pid", "--ro-bind", "/", "/",
                    "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/run",
                    "--tmpfs", "/home", "--tmpfs", "/root", "--tmpfs", "/mnt", *python_mounts,
                    "--ro-bind", str(repo), "/mnt/repo",
-                   "--ro-bind", websocket_package, "/mnt/pylib/websockets", *mounts,
+                   "--ro-bind", websocket_package, "/mnt/pylib/websockets",
                    "--ro-bind", str(package), "/mnt/package",
                    "--ro-bind", str(realm), str(realm), "--chdir", "/mnt/repo", "--clearenv",
                    "--setenv", "PYTHONPATH", "/mnt/pylib",
-                   "--setenv", "PATH", f"{package_bin}:/mnt/tools:/usr/bin:/bin", "--setenv", "CODEX_MENTION_PROBE_NAMESPACE", "1",
+                   "--setenv", "PATH", f"{package_bin}:/usr/bin:/bin", "--setenv", "CODEX_MENTION_PROBE_NAMESPACE", "1",
                    "--", str(interpreter), f"tests/{Path(sys.argv[0]).name}", str(realm)]
         os.execvp(command[0], command)
 

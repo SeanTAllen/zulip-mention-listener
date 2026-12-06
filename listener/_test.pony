@@ -9,6 +9,9 @@ actor \nodoc\ Main is TestList
     test(_OriginValidation)
     test(_MentionShapes)
     test(_DelayPolicy)
+    test(_CodexUpgradeContract)
+    test(_CodexFragmentContract)
+    test(_CodexRoutingContract)
 
 class \nodoc\ iso _ProfileSyntax is UnitTest
   fun name(): String => "profile/zuliprc"

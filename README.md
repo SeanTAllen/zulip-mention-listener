@@ -94,18 +94,16 @@ The plugin waits for enrollment, then registers for new messages. When you switc
 
 ### Codex
 
-[Download](#download-a-listener-build) or [build](#build-the-listener) the listener. Configure the separate `zulip-enroll` helper for your Zulip service. On macOS, the launcher requires Bash 5 or later, Python 3, `jq`, and `websocat`. Check each command in the shell where you start Codex.
+[Download](#download-a-listener-build) or [build](#build-the-listener) the listener. Configure the separate `zulip-enroll` helper for your Zulip service. On macOS, the launcher requires Bash 5 or later and Python 3. Check each command in the shell where you start Codex.
 
 ```sh
 bash --version
 python3 --version
-jq --version
-websocat --version
 ```
 
-Homebrew provides all four tools. Install the ones you need from `brew install bash python jq websocat`. The launcher finds Bash through `PATH`. If `bash --version` still shows macOS Bash 3.2, put Homebrew’s `bin` directory first on `PATH`.
+Homebrew provides both tools. Install the ones you need from `brew install bash python`. The launcher finds Bash through `PATH`. If `bash --version` still shows macOS Bash 3.2, put Homebrew’s `bin` directory first on `PATH`.
 
-On Linux, install Bash, `jq`, and the `setsid` and `setpriv` commands from util-linux. Put the `websocat` executable for your processor on your path. [Download websocat 1.14.1](https://github.com/vi/websocat/releases/tag/v1.14.1)
+On Linux, the launcher requires kernel 5.3 or later. Install Bash and the `setsid` and `setpriv` commands from util-linux.
 
 On macOS, put the native `codex` executable on your path. On Linux, download `codex-package-<architecture>-unknown-linux-musl.tar.gz` for your processor. Extract the archive and put its `bin` directory on your path. [Codex 0.171.0 release](https://github.com/openai/codex/releases/tag/rust-v0.171.0)
 
@@ -168,7 +166,7 @@ After a connection failure, the listener retries from its last event on the same
 
 Follow the build steps above. Install Python 3.10 or later and the `openssl` command for the test fixtures. Run each test target from the plugin checkout. The tests use local credentials and a local model endpoint. You do not need a production Zulip profile or a model API token.
 
-The launcher tests require Bash and `jq`. Use Bash 5 or later on macOS. On Linux, also install GNU coreutils and the util-linux commands `flock`, `setsid`, and `setpriv`. The launcher tests supply their own `codex` and `websocat` commands. The large-message test also runs the installed `websocat` when available. ShellCheck is optional.
+The launcher tests require Bash. Use Bash 5 or later on macOS. On Linux, also install GNU coreutils and the util-linux commands `flock`, `setsid`, and `setpriv`. The launcher tests supply their own Codex app server and terminal. ShellCheck is optional.
 
 | Command | What it checks |
 | --- | --- |

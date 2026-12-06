@@ -30,6 +30,10 @@ primitive Listener
       "(--profile PATH | --claude | --codex THREAD_ID)"
     let args = env.args
     try
+      if (args.size() == 4) and (args(1)? == "--codex-worker") then
+        _CodexWorker(env, args(2)?, args(3)?)
+        return
+      end
       var mode: String = ""
       var argument: String = ""
       var i: USize = 1
@@ -140,7 +144,9 @@ primitive Listener
       if hook then return end
       let path: String =
         home + "/.config/pony-zulip/sessions/" + hex + "/zuliprc"
-      _Session(env, path, true)
+      let credit =
+        (mode == "--codex") and (_var(env, "ZML_CODEX_PIPE_CREDIT") == "1")
+      _Session(env, path, true where credit = credit)
     else
       _Output.status(usage)
       env.exitcode(2)

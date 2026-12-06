@@ -28,8 +28,8 @@ if [[ ! -x "$bin_dir/zulip-mention-listener" ]]; then
   exit 1
 fi
 platform_tools=(setsid setpriv)
-if [[ $OSTYPE == darwin* ]]; then platform_tools=(python3 uuidgen); fi
-for program in codex jq websocat "${platform_tools[@]}"; do
+if [[ $OSTYPE == darwin* ]]; then platform_tools=(python3); fi
+for program in codex "${platform_tools[@]}"; do
   if ! command -v "$program" >/dev/null; then
     echo "zulip-codex requires $program on PATH." >&2
     exit 1
