@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -60,6 +61,9 @@ class AntigravityAdapter(ScriptedZulip):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.work = Path(temp.name)
+        self.adapter = self.work / "zulip-agy"
+        shutil.copy2(ADAPTER, self.adapter)
+        shutil.copy2(EXECUTABLE, self.work / EXECUTABLE.name)
         for name in ("zulip-enroll", "agentapi"):
             program = self.work / name
             program.write_text(f"#!{sys.executable}\n" + FAKE_COMMAND)
@@ -81,7 +85,7 @@ class AntigravityAdapter(ScriptedZulip):
 
     def launch(self, *args, stdin=subprocess.DEVNULL, **env):
         child = subprocess.Popen(
-            [ADAPTER, *args], cwd=self.work, env={**self.env, **env},
+            [self.adapter, *args], cwd=self.work, env={**self.env, **env},
             stdin=stdin, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, text=True, start_new_session=True,
         )
@@ -237,11 +241,12 @@ class AntigravityAdapter(ScriptedZulip):
         self.assertEqual(self.calls("zulip-enroll")[0][-1], "--ponyhelp")
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux shell helper")
-    def test_enrollment_shell_helper_without_shebang(self):
+    def test_malformed_packaged_enrollment_fails(self):
         (self.work / "zulip-enroll").write_text('printf "%s\\n" "$PROFILE"\n')
         self.server.actions = [(418, {})]
-        _, _, err = self.finish(self.launch(BOT))
-        self.assertIn("418", err)
+        code, _, err = self.finish(self.launch(BOT))
+        self.assertNotEqual(code, 0)
+        self.assertNotIn("Zulip profile:", err)
 
     def test_existing_flock_excludes_new_daemon(self):
         import fcntl

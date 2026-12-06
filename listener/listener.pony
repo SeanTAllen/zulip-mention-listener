@@ -1,7 +1,6 @@
 """
 Read Zulip events and write notices for the enrolled session.
 """
-use "crypto"
 use "files"
 use @zml_bind_open[I32](dir: Pointer[U8] tag, owner: Pointer[U8] tag)
 use @zml_bind_set[I32](digest: Pointer[U8] tag, start: I32)
@@ -33,6 +32,13 @@ primitive Listener
       if (args.size() >= 2) and (args(1)? == "--launch-codex") then
         _LauncherConsole.restore(env)
         _CodexLauncher(env)
+        return
+      elseif (args.size() >= 6) and (args(1)? == "--enroll-child") then
+        _EnrollGuard(env)
+        return
+      elseif (args.size() >= 2) and (args(1)? == "--launch-enroll") then
+        _LauncherConsole.restore(env)
+        _EnrollCommand(env)
         return
       elseif (args.size() >= 2) and (args(1)? == "--launch-agy") then
         _LauncherConsole.restore(env)
@@ -119,22 +125,22 @@ primitive Listener
         return
       end
       let fallback: String =
-        recover val String.copy_cstring(@zml_default_home()) end
+        ifdef windows then _AgyCommand._home_dir(env)
+        else recover val String.copy_cstring(@zml_default_home()) end end
       let home = _var(env, "HOME", fallback)
       if home.size() == 0 then
         _Stop(env, "Cannot locate the session's home directory.", true)
         return
       end
       let harness = if mode.at("--claude") then "claude" else "codex" end
-      let digest = SHA256(harness + ":" + id)?
-      let hex: String =
-        recover val
-          let s = String(64)
-          for b in digest.values() do
-            s.push("0123456789abcdef"((b >> 4).usize())?)
-            s.push("0123456789abcdef"((b and 15).usize())?)
+      let hex = _EnrollText.digest(harness + ":" + id)?
+      let sessions: String = home + "/.config/pony-zulip/sessions/"
+      let enrolled_sessions: (String | None) =
+        ifdef windows then
+          let user = _AgyCommand._home_dir(env)
+          if (user.size() > 0) and (user != home) then
+            user + "/.config/pony-zulip/sessions/"
           end
-          s
         end
       let owner = _var(env, "CLAUDE_PID")
       if mode.at("--claude") and (owner.size() > 0) then
@@ -160,16 +166,22 @@ primitive Listener
               end
             end
           end
-          _ClaudeBinding(env, home + "/.config/pony-zulip/sessions/")
+          _ClaudeBinding(env, sessions, enrolled_sessions)
         end
         return
       end
       if hook then return end
-      let path: String =
-        home + "/.config/pony-zulip/sessions/" + hex + "/zuliprc"
+      let suffix: String = hex + "/zuliprc"
+      let alternate: (String | None) =
+        match enrolled_sessions
+        | let s: String => s + suffix
+        end
       let credit =
         (mode == "--codex") and (_var(env, "ZML_CODEX_PIPE_CREDIT") == "1")
-      _Session(env, path, true where credit = credit)
+      _Session(
+        env,
+        sessions + suffix,
+        true where credit = credit, alternate = alternate)
     else
       _Output.status(usage)
       env.exitcode(2)

@@ -36,7 +36,7 @@ class Gemini(http.server.BaseHTTPRequestHandler):
         text = "\n".join(incoming)
         start = re.search(r"<USER_REQUEST>\s*Start (Fixture [AB])\s*</USER_REQUEST>", text)
         if start:
-            command = 'echo $$ > "$HOME/$ANTIGRAVITY_CONVERSATION_ID.pid"; exec ' + shlex.join([str(WORKER), start[1]])
+            command = 'echo $$ > "$HOME/$ANTIGRAVITY_CONVERSATION_ID.pid"; exec ' + shlex.join([str(self.server.launcher), start[1]])
             reply = {"functionCall": {"name": "run_command", "args": {"CommandLine": command,
                     "toolSummary": "Listen for Zulip mentions", "WaitMsBeforeAsync": 500, "IsDaemon": True}}}
         elif "<USER_REQUEST>\nHOLD" in text:
@@ -136,6 +136,8 @@ def acceptance(realm, temp, cleanup):
     (cfg / "settings.json").write_text(json.dumps({
         "modelProvider": "gemini", "trustedWorkspaces": [str(work)]}))
     (home / "bin").mkdir()
+    shutil.copy2(WORKER, home / "bin")
+    shutil.copy2(WORKER.with_name("zulip-mention-listener"), home / "bin")
     stub = home / "bin/zulip-enroll"
     stub.write_text("""#!/usr/bin/env bash
 set -eu
@@ -156,6 +158,7 @@ printf '%s\\n' "$dir/zuliprc"
     for name in BOTS:
         shutil.copyfile(realm.directory / f"{name}.zuliprc", home / f"{name}.zuliprc")
     server = cleanup.enter_context(http.server.ThreadingHTTPServer(("127.0.0.1", 0), Gemini))
+    server.launcher = home / "bin/zulip-agy"
     server.busy = threading.Event()
     server.release = threading.Event()
     server.test_file = work / "marker.txt"

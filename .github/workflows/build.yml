@@ -121,6 +121,9 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
         run: python .ci-scripts/package-listener.py "$TARGET" "$VERSION"
+      - name: Download the previous enrollment client
+        shell: bash
+        run: python .ci-scripts/download-legacy-enrollment.py
       - name: Test the extracted installation
         shell: bash
         run: |
@@ -129,6 +132,18 @@ jobs:
             shell=$(cygpath -aw "${BASH%.exe}.exe")
           fi
           python tests/check_installation.py "$shell" dist/*
+      - name: Test enrollment with OpenSSH
+        if: runner.os == 'Linux'
+        run: |
+          mkdir "$RUNNER_TEMP/enroll-ssh"
+          tar -xzf dist/*.tar.gz -C "$RUNNER_TEMP/enroll-ssh"
+          docker build -t enrollment-ssh - <<'DOCKERFILE'
+          FROM ubuntu:24.04
+          RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openssh-server python3
+          DOCKERFILE
+          docker run --rm --network none \
+            -v "$RUNNER_TEMP/enroll-ssh/zulip-mention-listener:/listener:ro" \
+            -v "$PWD/tests/check_enrollment_ssh.py:/check.py:ro" enrollment-ssh python3 /check.py
       - uses: actions/upload-artifact@v4
         if: needs.compiler.outputs.channel == 'release'
         with:

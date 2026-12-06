@@ -62,6 +62,7 @@ int zml_agy_lock(const char *path)
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <termios.h>
 #include <unistd.h>
 
 #ifdef __APPLE__
@@ -175,6 +176,45 @@ int zml_group_spawn(const char *path, char *const argv[], int quiet)
   return (int)pid;
 }
 
+static int enroll_tty = -1;
+static pid_t original_foreground = -1;
+static struct termios original_termios;
+static int have_termios;
+
+static int foreground(int fd, pid_t group)
+{
+  sigset_t mask, previous;
+  sigemptyset(&mask);
+  sigaddset(&mask, SIGTTOU);
+  if (sigprocmask(SIG_BLOCK, &mask, &previous) < 0) return -1;
+  int result = tcsetpgrp(fd, group);
+  sigprocmask(SIG_SETMASK, &previous, NULL);
+  return result;
+}
+
+int zml_enroll_spawn(const char *path, char *const argv[], int interactive)
+{
+  if (interactive) {
+    enroll_tty = open("/dev/tty", O_RDWR | O_CLOEXEC | O_NOCTTY);
+    if (enroll_tty >= 0) {
+      original_foreground = tcgetpgrp(enroll_tty);
+      have_termios = tcgetattr(enroll_tty, &original_termios) == 0;
+    }
+  }
+  int pid = zml_group_spawn(path, argv, 0);
+  if (pid > 0 && original_foreground == getpgrp()) {
+    if (foreground(enroll_tty, pid) < 0) {
+      kill(-pid, SIGKILL);
+      while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
+      pid = -1;
+    } else {
+      /* A tty read before the foreground transfer can stop the new group. */
+      kill(-pid, SIGCONT);
+    }
+  }
+  return pid;
+}
+
 static int guard_pipe[2] = {-1, -1};
 
 static void interrupt_guard(int sig)
@@ -227,6 +267,7 @@ int zml_wait_owner_or_child(int owner, int pid, int timeout_ms)
     int n = kevent(queue, NULL, 0, &event, 1, timeout_ms < 0 ? NULL : &deadline);
     if (n == 1 && !(event.flags & EV_ERROR) && event.filter == EVFILT_PROC && event.ident == (uintptr_t)pid)
       result = 1;
+    else if (n == 0) result = 0;
   } else if (errno == ESRCH && getppid() == owner) {
     /* kqueue may reject a process that exited before registration. */
     siginfo_t child = {0};
@@ -240,9 +281,12 @@ int zml_wait_owner_or_child(int owner, int pid, int timeout_ms)
     {(int)syscall(SYS_pidfd_open, pid, 0), POLLIN, 0},
     {guard_pipe[0], POLLIN, 0}
   };
-  if (fds[0].fd >= 0 && fds[1].fd >= 0 && getppid() == owner &&
-      poll(fds, 3, timeout_ms) > 0 && fds[1].revents == POLLIN && !fds[0].revents && !fds[2].revents)
-    result = 1;
+  if (fds[0].fd >= 0 && fds[1].fd >= 0 && getppid() == owner) {
+    int count = poll(fds, 3, timeout_ms);
+    if (count == 0) result = 0;
+    else if (count > 0 && fds[1].revents == POLLIN && !fds[0].revents && !fds[2].revents)
+      result = 1;
+  }
   if (fds[0].fd >= 0) close(fds[0].fd);
   if (fds[1].fd >= 0) close(fds[1].fd);
 #endif
@@ -256,6 +300,18 @@ int zml_child_status(int pid)
   do { result = waitpid(pid, &status, 0); } while (result < 0 && errno == EINTR);
   if (result < 0) return 1;
   return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+}
+
+int zml_enroll_reap(int pid)
+{
+  kill(-pid, SIGKILL);
+  if (enroll_tty >= 0) {
+    if (original_foreground > 0 && tcgetpgrp(enroll_tty) == pid &&
+        foreground(enroll_tty, original_foreground) == 0 && have_termios)
+      tcsetattr(enroll_tty, TCSANOW, &original_termios);
+    close(enroll_tty);
+  }
+  return zml_child_status(pid);
 }
 
 void zml_group_term(int pid)
@@ -294,7 +350,11 @@ int zml_win_run(const char *path, const char *line, DWORD owner,
   si.cb = sizeof si;
   si.dwFlags = STARTF_USESTDHANDLES;
   si.hStdInput = si.hStdOutput = si.hStdError = null;
-  if (timeout_ms == INFINITE) {
+  if (input == (uintptr_t)-3) {
+    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    si.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+    si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+  } else if (timeout_ms == INFINITE) {
     if (input == (uintptr_t)-2) {
       si.hStdInput = CreateFileW(L"CONIN$", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
                                  &sa, OPEN_EXISTING, 0, NULL);
@@ -313,8 +373,12 @@ int zml_win_run(const char *path, const char *line, DWORD owner,
   if (!child) return 1;
   HANDLE handles[] = {parent, child};
   DWORD status = 1;
-  if (WaitForMultipleObjects(2, handles, FALSE, timeout_ms) == WAIT_OBJECT_0 + 1)
+  DWORD event = WaitForMultipleObjects(2, handles, FALSE, timeout_ms);
+  if (event == WAIT_OBJECT_0 + 1) {
     GetExitCodeProcess(child, &status);
+    if (input == (uintptr_t)-3 && status) status = 1;
+  }
+  else if (event == WAIT_TIMEOUT) status = 124;
   CloseHandle(child);
   CloseHandle(parent);
   CloseHandle(null);

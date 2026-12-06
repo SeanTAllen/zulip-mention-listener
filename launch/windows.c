@@ -31,16 +31,17 @@ int wmain(int argc, wchar_t **argv)
   wchar_t *base = wcsrchr(listener, L'\\');
   if (!base) return failure(L"locate the launcher directory");
   ++base;
-  BOOL agy = _wcsicmp(base, L"zulip-agy.exe") == 0;
+  const wchar_t *mode = _wcsicmp(base, L"zulip-agy.exe") == 0 ? L"agy" :
+    _wcsicmp(base, L"zulip-enroll.exe") == 0 ? L"enroll" : L"codex";
   if (wcscpy_s(base, _countof(listener) - (base - listener), L"zulip-mention-listener.exe"))
     return failure(L"locate the listener");
-  for (int i = 1; i < argc && i <= 3; ++i) {
+  for (int i = 1; i < argc; ++i) {
     wchar_t key[32];
     swprintf_s(key, _countof(key), L"ZML_LAUNCH_ARG_%d", i);
     if (!SetEnvironmentVariableW(key, argv[i])) return failure(L"pass the arguments");
   }
   if (swprintf_s(line, _countof(line), L"\"%ls\" --launch-%ls %d",
-                 listener, agy ? L"agy" : L"codex", argc - 1) < 0) return 1;
+                 listener, mode, argc - 1) < 0) return 1;
   HANDLE job = CreateJobObjectW(NULL, NULL);
   JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = {0};
   limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;

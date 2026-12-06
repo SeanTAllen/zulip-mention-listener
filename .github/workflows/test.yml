@@ -24,18 +24,10 @@ jobs:
           sh .ci-scripts/install-ponyc.sh release "$version"
           echo "$HOME/.local/share/ponyup/bin" >> "$GITHUB_PATH"
       - run: shellcheck tests/acceptance.sh tests/realm/realm.sh
-      - name: Install the enrollment helper
-        working-directory: ${{ runner.temp }}
-        run: |
-          revision=db1a5a786ba79abd0397a95eead535a235605873
-          curl -fsSL --retry 3 "https://raw.githubusercontent.com/SeanTAllen/claude/$revision/skills/zulip/zulip-enroll.py" -o zulip-enroll.py
-          echo '2134a721de3ac474f6eb8acc0fc50b5a120bb60be86c30ace7ef57179a7aac41  zulip-enroll.py' | sha256sum --check
-          install -D -m 755 zulip-enroll.py enrollment-bin/zulip-enroll
-          echo "$RUNNER_TEMP/enrollment-bin" >> "$GITHUB_PATH"
-      - name: Run unit and process tests with the enrollment helper
-        run: |
-          test "$(command -v zulip-enroll)" = "$RUNNER_TEMP/enrollment-bin/zulip-enroll"
-          make test PONYC="ponyc --cpu=x86-64"
+      - name: Download the previous enrollment client for compatibility tests
+        run: python3 .ci-scripts/download-legacy-enrollment.py
+      - name: Run unit and process tests
+        run: make test PONYC="ponyc --cpu=x86-64"
       - name: Check that the listener uses the system library paths
         run: |
           paths=$(patchelf --print-rpath bin/zulip-mention-listener)
@@ -47,6 +39,7 @@ jobs:
             bin/zulip-mention-listener
             bin/zulip-codex
             bin/zulip-agy
+            bin/zulip-enroll
           if-no-files-found: error
 
   acceptance:
@@ -59,7 +52,7 @@ jobs:
         with:
           name: zulip-mention-listener
           path: bin
-      - run: chmod +x bin/zulip-mention-listener bin/zulip-codex bin/zulip-agy
+      - run: chmod +x bin/zulip-mention-listener bin/zulip-codex bin/zulip-agy bin/zulip-enroll
       - run: npm install --global @anthropic-ai/claude-code@2.1.333
       - run: claude plugin validate --strict .
       - name: Resolve the test realm on loopback
@@ -78,7 +71,7 @@ jobs:
           path: bin
       - name: Install the Codex test clients
         run: |
-          chmod +x bin/zulip-mention-listener bin/zulip-codex bin/zulip-agy
+          chmod +x bin/zulip-mention-listener bin/zulip-codex bin/zulip-agy bin/zulip-enroll
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 https://github.com/openai/codex/releases/download/rust-v0.171.0/codex-package-x86_64-unknown-linux-musl.tar.gz -o codex.tar.gz
           echo '8391d67757496bfd14893eca6cbf0c96994bf2627566ff1f018f70600c9ef6b3  codex.tar.gz' | sha256sum --check
@@ -124,7 +117,7 @@ jobs:
           echo "$RUNNER_TEMP/agy-bin" >> "$GITHUB_PATH"
       - name: Test two Antigravity conversations against Zulip
         run: |
-          chmod +x bin/zulip-mention-listener bin/zulip-codex bin/zulip-agy
+          chmod +x bin/zulip-mention-listener bin/zulip-codex bin/zulip-agy bin/zulip-enroll
           echo '127.0.0.1 localhost.localdomain' | sudo tee -a /etc/hosts
           fixture=$(tests/realm/realm.sh up)
           trap 'tests/realm/realm.sh down "$fixture"' EXIT

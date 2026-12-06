@@ -32,6 +32,7 @@ mt.exe -nologo -manifest windows/utf8.manifest "-outputresource:build/package/zu
 cl /nologo /W4 /WX /O2 /MT launch/windows.c /Fobuild/entry.obj /Febuild/package/zulip-codex.exe
 cl /nologo /W4 /WX /O2 /MT tests/windows_fixture.c /Fobuild/fixture.obj /Febuild/fixture.exe
 Copy-Item build/package/zulip-codex.exe build/package/zulip-agy.exe
+Copy-Item build/package/zulip-codex.exe build/package/zulip-enroll.exe
 Copy-Item "$deps/bin/*.dll" build/package/
 $machine = if ($Architecture -eq 'arm64') { 'AA64' } else { '8664' }
 if (!(dumpbin /headers build/package/zulip-mention-listener.exe | Select-String "^\s*$machine machine")) {
