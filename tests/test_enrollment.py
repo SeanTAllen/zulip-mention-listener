@@ -19,19 +19,6 @@ LEGACY = os.environ.get("ZML_LEGACY_ENROLL")
 SSH = Path(__file__).with_name("enrollment_ssh.py")
 
 
-def assert_success(case, result, home):
-    if result.returncode and os.name == "nt":
-        paths = (".", ".config", ".config/pony-zulip", ".config/pony-zulip/setup.lock",
-                 ".config/pony-zulip/enrollment-key")
-        for relative in paths:
-            path = home / relative
-            if path.exists():
-                stat = path.lstat()
-                acl = subprocess.run(["icacls", path], capture_output=True, text=True, timeout=15)
-                print(f"{relative}: attributes={stat.st_file_attributes:x} {acl.stdout}", file=sys.stderr)
-    case.assertEqual(result.returncode, 0, result.stderr)
-
-
 def environment(home):
     if os.name == "nt":
         identity = subprocess.check_output(["whoami", "/user", "/fo", "csv", "/nh"], text=True)
@@ -168,6 +155,8 @@ class NativeEnrollment(unittest.TestCase):
         profile = Path(self.invoke(*args).stdout.strip())
         cap = profile.with_name("capability")
         if os.name == "nt":
+            subprocess.run(["icacls", cap, "/grant", "*S-1-3-4:(F)"], check=True, capture_output=True)
+            self.assertEqual(Path(self.invoke(*args).stdout.strip()), profile)
             subprocess.run(["icacls", cap, "/grant", "*S-1-1-0:(R)"], check=True, capture_output=True)
         elif sys.platform == "darwin":
             subprocess.run(["chmod", "+a", "everyone allow read", cap], check=True, capture_output=True)
@@ -320,7 +309,7 @@ class NativeEnrollment(unittest.TestCase):
         def run(client, *args):
             result = subprocess.run([*client, *args], cwd=self.home, env=self.env, capture_output=True,
                                     encoding="utf-8", timeout=15)
-            assert_success(self, result, self.home)
+            self.assertEqual(result.returncode, 0, result.stderr)
             return result
 
         run(legacy, "setup")
@@ -403,7 +392,7 @@ class Enrollment(ScriptedZulip):
                             env.pop("HOME", None)
                     result = subprocess.run([COMMAND, "Fixture bot"], env={**env, variable: "same-id"},
                                             capture_output=True, encoding="utf-8", timeout=10)
-                    assert_success(self, result, home)
+                    self.assertEqual(result.returncode, 0, result.stderr)
                     actual = Path(result.stdout.strip())
                     profile = configparser.ConfigParser(interpolation=None)
                     profile.read(actual)

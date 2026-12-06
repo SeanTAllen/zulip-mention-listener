@@ -225,7 +225,8 @@ static BOOL trusted_object(HANDLE h, int secret)
           FILE_WRITE_ATTRIBUTES | FILE_DELETE_CHILD | DELETE | WRITE_DAC |
           WRITE_OWNER | GENERIC_WRITE | GENERIC_ALL;
         if (secret) writes |= FILE_READ_DATA | GENERIC_READ;
-        if ((ace->Mask & writes) && !trusted_sid(&ace->SidStart, user->User.Sid))
+        if ((ace->Mask & writes) && !trusted_sid(&ace->SidStart, user->User.Sid) &&
+            !IsWellKnownSid(&ace->SidStart, WinCreatorOwnerRightsSid))
           ok = FALSE;
       }
     }
