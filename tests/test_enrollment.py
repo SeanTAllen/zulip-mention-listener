@@ -34,7 +34,7 @@ def environment(home):
         ssh.chmod(0o700)
     env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home),
            "PYTHONIOENCODING": "utf-8", "FIXTURE_HOME": str(home), "PATH": str(home) + os.pathsep + os.environ["PATH"]}
-    for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID"):
+    for key in ("CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID"):
         env.pop(key, None)
     return env
 
