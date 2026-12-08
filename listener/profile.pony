@@ -143,9 +143,9 @@ primitive _Profiles
         key = None
       else
         let fields = section as Map[String, String]
-        let eq = try line.find("=")? else line.size().isize() end
+        let equals_at = try line.find("=")? else line.size().isize() end
         let colon = try line.find(":")? else line.size().isize() end
-        let sep = eq.min(colon)
+        let sep = equals_at.min(colon)
         if (sep == 0) or (sep == line.size().isize()) then error end
         let name: String = _trim(line.substring(0, sep))?.lower()
         if fields.contains(name) then error end

@@ -24,10 +24,10 @@ primitive _EnrollCommand
           _Output.notice("A bare setup host uses the SSH login sean.")
           return
         elseif not literal and arg.at("--") then
-          let eq = try arg.find("=")?.usize() else arg.size() end
-          let opt = arg.trim(0, eq)
+          let equals_at = try arg.find("=")?.usize() else arg.size() end
+          let opt = arg.trim(0, equals_at)
           if (opt.size() < 3) or not "--session".at(opt) then error end
-          if eq < arg.size() then id = arg.trim(eq + 1)
+          if equals_at < arg.size() then id = arg.trim(equals_at + 1)
           else
             i = i + 1
             if i > count then error end
