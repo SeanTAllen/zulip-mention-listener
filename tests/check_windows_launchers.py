@@ -39,37 +39,35 @@ class WindowsLaunchers(ScriptedZulip):
                 self.assertEqual(result.returncode, code)
 
     def test_codex_missing_from_path(self):
-        with tempfile.TemporaryDirectory() as work:
-            result = subprocess.run([BIN / "zulip-codex.exe"], env=dict(os.environ, PATH=work),
-                                    cwd=work, capture_output=True, timeout=10)
+        with self.work_directory() as home:
+            result = subprocess.run([BIN / "zulip-codex.exe"], env=dict(os.environ, PATH=str(home)),
+                                    cwd=home, capture_output=True, timeout=10)
             self.assertEqual(result.returncode, 2)
             self.assertIn(b"codex.exe on PATH", result.stderr)
 
     @contextmanager
-    def codex_directory(self, prefix=None):
-        with tempfile.TemporaryDirectory(prefix=prefix) as work:
-            home = Path(work)
-            try:
-                yield home
-            finally:
-                executable = home / "codex.exe"
-                if executable.exists():
-                    self.wait_for_unlink(executable)
+    def work_directory(self, prefix=None):
+        directory = tempfile.TemporaryDirectory(prefix=prefix)
+        try:
+            yield Path(directory.name)
+        finally:
+            self.wait_for_removal(directory.cleanup)
 
-    def wait_for_unlink(self, path):
-        # Job termination can still be releasing file handles after the launcher exits.
+    def wait_for_removal(self, remove):
+        # Windows can close the handles of a killed job's processes after the launcher exits.
+        # Until then, their files, images and current directories cannot be removed.
         deadline = time.monotonic() + 5
         while True:
             try:
-                path.unlink()
+                remove()
                 return
-            except PermissionError:
+            except OSError:
                 if time.monotonic() >= deadline:
                     raise
                 time.sleep(0.05)
 
     def test_forced_exit_closes_descendant_pipes(self):
-        with self.codex_directory(prefix="codex startup ") as home:
+        with self.work_directory(prefix="codex startup ") as home:
             work = str(home)
             shutil.copy2(FIXTURE, home / "codex.exe")
             (home / "codex.py").write_text(
@@ -88,18 +86,17 @@ class WindowsLaunchers(ScriptedZulip):
                 finally:
                     process.kill()
                     process.communicate(timeout=5)
-            self.wait_for_unlink(home / "working")
+            self.wait_for_removal((home / "working").unlink)
 
     def test_profile_preserves_pipeline_input(self):
-        with tempfile.TemporaryDirectory() as work:
-            home = Path(work)
+        with self.work_directory() as home:
             for name in ("claude", "codex"):
                 shutil.copy2(FIXTURE, home / f"{name}.exe")
                 (home / f"{name}.py").write_text(
                     "import json, sys\nprint(json.dumps([sys.argv[1:], sys.stdin.readline().strip()]))\n")
             path = [entry for entry in os.get_exec_path()
                     if not (Path(entry.strip('"')) / "zulip-agy.exe").is_file()]
-            env = dict(os.environ, PATH=os.pathsep.join([work, *path]), ZML_BIN=str(BIN))
+            env = dict(os.environ, PATH=os.pathsep.join([str(home), *path]), ZML_BIN=str(BIN))
             script = (". (Join-Path $env:ZML_BIN 'zulip-listener.ps1'); "
                       "'prompt' | claude.exe -p; 'prompt' | claude -p; "
                       "'task' | codex.exe exec -; 'task' | codex exec -; (Get-Command zulip-agy.exe).Source")
@@ -122,7 +119,7 @@ class WindowsLaunchers(ScriptedZulip):
                     PATH=str(home) + os.pathsep + os.environ["PATH"], ZULIP_CODEX_LOCAL_TOKEN="stale", **settings)
 
     def test_silent_observer_stops_before_terminal(self):
-        with self.codex_directory() as home:
+        with self.work_directory() as home:
             env = self.codex_fixture(home, SILENT_OBSERVER="1")
             result = subprocess.run([BIN / "zulip-codex.exe"], env=env, cwd=home,
                                     capture_output=True, timeout=42)
@@ -132,7 +129,7 @@ class WindowsLaunchers(ScriptedZulip):
             self.assertIn(b"observer did not initialize", result.stderr)
 
     def test_codex_console_events_and_inheritance(self):
-        with self.codex_directory() as home:
+        with self.work_directory() as home:
             env = self.codex_fixture(home, CONSOLE_PROBE="1")
             driver = Path(__file__).with_name("windows_console_probe.py")
             result = subprocess.run([sys.executable, driver, BIN / "zulip-codex.exe"],
@@ -147,7 +144,7 @@ class WindowsLaunchers(ScriptedZulip):
         self.codex_delivery(EOF_ENDPOINT="1", SLOW_OBSERVER="1")
 
     def codex_delivery(self, **settings):
-        with self.codex_directory() as home:
+        with self.work_directory() as home:
             env = self.codex_fixture(home, **settings)
             self.server.actions = [(200, {"is_bot": True, "user_id": 21}),
                                    (200, {"queue_id": "q", "last_event_id": -1}),
@@ -206,8 +203,7 @@ class WindowsLaunchers(ScriptedZulip):
                     ANTIGRAVITY_CSRF_TOKEN="fixture")
 
     def test_agy_enrolls_and_delivers(self):
-        with tempfile.TemporaryDirectory(prefix="Windows bot ") as work:
-            home = Path(work)
+        with self.work_directory(prefix="Windows bot ") as home:
             env = self.agy_fixture(home)
             self.server.feature_level = 371
             self.server.actions = [(200, {"is_bot": True, "user_id": 21}),
@@ -231,8 +227,7 @@ class WindowsLaunchers(ScriptedZulip):
                              ["agentapi", "send-message", THREAD, "Zulip topic reply: " + self.site + "/#narrow/id/759"])
 
     def test_agy_from_drive_root(self):
-        with tempfile.TemporaryDirectory(prefix="Windows 雪 ") as work:
-            home = Path(work)
+        with self.work_directory(prefix="Windows 雪 ") as home:
             env = self.agy_fixture(home)
             helper = self.agy.with_name("zulip-enroll.py")
             helper.write_text("import os, sys\nfrom pathlib import Path\n"
@@ -251,13 +246,12 @@ class WindowsLaunchers(ScriptedZulip):
             self.assertEqual(delivered.read_text(), f"Zulip mention: {self.site}/#narrow/id/762")
 
     def test_agy_forwards_two_notices_in_order(self):
-        with tempfile.TemporaryDirectory() as work:
-            home = Path(work)
+        with self.work_directory() as home:
             env = self.agy_fixture(home)
             self.server.actions = [(200, {"is_bot": True, "user_id": 21}),
                                    (200, {"queue_id": "q", "last_event_id": -1}),
                                    (200, {"events": [message_event(20, 301), message_event(21, 302)]}), (418, {})]
-            result = subprocess.run([self.agy, "A bot"], cwd=work, env=env,
+            result = subprocess.run([self.agy, "A bot"], cwd=home, env=env,
                                     capture_output=True, text=True, timeout=15)
             self.assertIn("HTTP 418", result.stderr)
             calls = [json.loads(line) for line in (home / "deliveries").read_text().splitlines()]
@@ -265,8 +259,7 @@ class WindowsLaunchers(ScriptedZulip):
                                      for mid in (301, 302)])
 
     def test_agy_timeout_stops_after_first_notice(self):
-        with tempfile.TemporaryDirectory() as work:
-            home = Path(work)
+        with self.work_directory() as home:
             env = self.agy_fixture(home)
             self.server.actions = [(200, {"is_bot": True, "user_id": 21}),
                                    (200, {"queue_id": "q", "last_event_id": -1}),
@@ -281,40 +274,38 @@ class WindowsLaunchers(ScriptedZulip):
             self.assertEqual(calls, [["agentapi", "send-message", THREAD, f"Zulip mention: {self.site}/#narrow/id/301"]])
 
     def test_agy_help_and_qualified_path(self):
-        with tempfile.TemporaryDirectory() as work:
-            home = Path(work)
+        with self.work_directory() as home:
             env = self.agy_fixture(home)
             start = [self.agy]
             for args in (["-h"], ["--help"]):
-                result = subprocess.run(start + args, env=env, cwd=work, capture_output=True, timeout=10)
+                result = subprocess.run(start + args, env=env, cwd=home, capture_output=True, timeout=10)
                 self.assertEqual(result.returncode, 0)
                 self.assertIn(b"usage: zulip-agy", result.stdout)
-            result = subprocess.run(start + ["--he"], env=env, cwd=work, capture_output=True, timeout=12)
+            result = subprocess.run(start + ["--he"], env=env, cwd=home, capture_output=True, timeout=12)
             self.assertIn(b"HTTP 418", result.stderr)
             self.assertEqual(json.loads((home / "enrollments").read_text())[-1], "--he")
             qualified = dict(env, HOMEPATH=str(home), HOMEDRIVE=home.drive)
             qualified.pop("USERPROFILE", None)
-            result = subprocess.run(start + ["Bot"], env=qualified, cwd=work, capture_output=True, timeout=12)
+            result = subprocess.run(start + ["Bot"], env=qualified, cwd=home, capture_output=True, timeout=12)
             self.assertIn(b"HTTP 418", result.stderr)
             missing = dict(env, HOMEDRIVE=home.drive)
             missing.pop("USERPROFILE", None)
             missing.pop("HOMEPATH", None)
-            result = subprocess.run(start + ["Bot"], env=missing, cwd=work, capture_output=True, timeout=10)
+            result = subprocess.run(start + ["Bot"], env=missing, cwd=home, capture_output=True, timeout=10)
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertIn(b"home directory", result.stderr)
             env["PATH"] = str(home)[len(home.drive):] + os.pathsep + str(Path(sys.executable).parent)
-            result = subprocess.run(start + ["Bot"], env=env, cwd=work, capture_output=True, timeout=10)
+            result = subprocess.run(start + ["Bot"], env=env, cwd=home, capture_output=True, timeout=10)
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertIn(b"agy.exe", result.stderr)
 
     def test_agy_rejects_file_as_lock_directory(self):
-        with tempfile.TemporaryDirectory() as work:
-            home = Path(work)
+        with self.work_directory() as home:
             env = self.agy_fixture(home)
             directory = home / ".cache/zulip-mention-listener"
             directory.parent.mkdir()
             directory.write_bytes(b"existing")
-            result = subprocess.run([self.agy, "Bot"], env=env, cwd=work,
+            result = subprocess.run([self.agy, "Bot"], env=env, cwd=home,
                                     capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, 1)
             self.assertIn("Cannot open the conversation lock directory.", result.stderr)
@@ -323,20 +314,18 @@ class WindowsLaunchers(ScriptedZulip):
     def test_agy_honors_existing_windows_lock(self):
         import msvcrt
 
-        with tempfile.TemporaryDirectory() as work:
-            home = Path(work)
+        with self.work_directory() as home:
             env = self.agy_fixture(home)
             directory = home / ".cache/zulip-mention-listener"
             directory.mkdir(parents=True)
             with (directory / f"agy-{THREAD}.lock").open("a+b") as lock:
                 msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-                result = subprocess.run([self.agy, "Bot"], env=env, cwd=work, capture_output=True, timeout=10)
+                result = subprocess.run([self.agy, "Bot"], env=env, cwd=home, capture_output=True, timeout=10)
                 self.assertIn(b"already", result.stderr)
                 self.assertFalse((home / "enrollments").exists())
 
     def test_agy_ctrl_break_fails_enrollment(self):
-        with tempfile.TemporaryDirectory() as work:
-            home = Path(work)
+        with self.work_directory() as home:
             env = self.agy_fixture(home)
             driver = home / "ctrl_break.py"
             driver.write_text(
@@ -351,27 +340,26 @@ class WindowsLaunchers(ScriptedZulip):
                 "  if child.wait(timeout=8) == 0: raise RuntimeError('Interrupted enrollment reported success')\n"
                 " finally: child.kill()\n")
             result = subprocess.run([sys.executable, driver, self.agy], env=dict(env, HOLD="1"),
-                                    cwd=work, creationflags=subprocess.CREATE_NEW_CONSOLE, capture_output=True, timeout=25)
+                                    cwd=home, creationflags=subprocess.CREATE_NEW_CONSOLE, capture_output=True, timeout=25)
             self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_agy_competing_start_and_resume(self):
-        with tempfile.TemporaryDirectory() as work:
-            home = Path(work)
+        with self.work_directory() as home:
             env = self.agy_fixture(home)
             start = [self.agy, "Same bot"]
-            with subprocess.Popen(start, cwd=work, env=dict(env, HOLD="1"), stderr=subprocess.PIPE) as first:
+            with subprocess.Popen(start, cwd=home, env=dict(env, HOLD="1"), stderr=subprocess.PIPE) as first:
                 try:
                     deadline = time.monotonic() + 12
                     while not (home / "ready").exists():
                         self.assertLess(time.monotonic(), deadline, "Enrollment did not start")
                         time.sleep(0.05)
-                    duplicate = subprocess.run(start, cwd=work, env=dict(env, ANTIGRAVITY_CONVERSATION_ID=THREAD.upper()),
+                    duplicate = subprocess.run(start, cwd=home, env=dict(env, ANTIGRAVITY_CONVERSATION_ID=THREAD.upper()),
                                                capture_output=True, timeout=8)
                     self.assertIn(b"already", duplicate.stderr)
                 finally:
                     first.kill()
                 first.communicate(timeout=6)
-            result = subprocess.run(start, cwd=work, env=env, capture_output=True, timeout=15)
+            result = subprocess.run(start, cwd=home, env=env, capture_output=True, timeout=15)
             self.assertIn(b"HTTP 418", result.stderr)
             self.assertEqual([json.loads(line) for line in (home / "enrollments").read_text().splitlines()],
                              [["--session", "antigravity:" + THREAD, "--", "Same bot"]] * 2)
