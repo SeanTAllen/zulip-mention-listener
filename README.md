@@ -64,6 +64,26 @@ The Pony Development broker accepts display names of 1 to 56 ASCII characters. S
 
 A bare host alias uses the login `sean`. Setup registers an environment key and verifies the enrollment broker. Later sessions use that key. If this account already uses the Python enrollment helper, the packaged command uses the same environment key and session profiles. Keep the private key, session capability, and bot profile readable only by the account that owns them. On Windows, existing permissions for SYSTEM and Administrators are also accepted. To listen with a bot profile you already have, see [Listen from a shell](#listen-from-a-shell).
 
+### Move a session bot to another machine
+
+On the source, use the private profile path printed by enrollment or by the Antigravity launcher. Record the numeric ID of that bot. For example, if the Zulip Python client is installed, this command prints only the ID. Replace `private-zuliprc` with the path to the broker-issued profile.
+
+```sh
+python -c "import sys, zulip; print(zulip.Client(config_file=sys.argv[1]).get_profile()['user_id'])" private-zuliprc
+```
+
+Stop the source session and its listener. Restore the same conversation ID on the destination. Set up enrollment on the destination with its own environment key. Transfer only the bot’s private profile over a secure connection. Keep the source file and any copy readable only by your account.
+
+Run the import before enrolling the restored session. In a restored Codex or Claude Code session, omit `--session` so enrollment uses the ID supplied by the harness. Replace `162` with the ID you recorded.
+
+```sh
+zulip-enroll --import-profile 162 < private-zuliprc
+```
+
+On Windows, run `cmd /c "zulip-enroll.exe --import-profile 162 < private-zuliprc"` from the directory that contains the private file. For Antigravity, pass `--session "antigravity:UUID"` before `--import-profile`. On Linux and macOS, use the exact spelling of `ANTIGRAVITY_CONVERSATION_ID`. On Windows, use the lowercase UUID with hyphens. For a shell session originally enrolled with `--session`, use the same explicit ID.
+
+The command authenticates the bot at the destination’s configured Zulip site. It uses the destination’s TLS trust settings. It rejects a profile that specifies its own `cert_bundle`. It accepts up to 8192 bytes on standard input. An import into a fresh session prints the saved profile path. You can repeat the import to update the key for the same bot. An existing broker enrollment or a different imported identity blocks the import. Start the listener as usual. Wait for `Listening for Zulip mentions.` before sending a test mention.
+
 ### Windows setup
 
 Extract the Windows release for your processor. Put your installed agent executables (`claude.exe`, `codex.exe`, or `agy.exe`) on your path. For the Claude plugin, make Git Bash available to Claude Code so it can run the monitor command. Use the native Codex executable with app-server support. Use `zulip-agy.exe --help` or `zulip-agy.exe -h` for help. The release includes the WebSocket client for Codex.
@@ -173,7 +193,7 @@ Wait for `Listening for Zulip mentions.` on standard error. The executable write
 
 A personal @mention of the bot qualifies in a channel or a direct message. The listener skips silent mentions, group mentions, and mentions inside quotes or code when checking for a personal mention. On Zulip 10.0 or later, a channel-wide `@all`, `@channel`, or `@everyone` sends one mention link to each other listening bot subscribed to the channel. A channel message can also qualify as a topic reply. The listener ignores edits, including edits that add a mention. Multiple mentions of the same bot in one message produce one notice. The listener reads the message text to identify a personal mention. It sends only the message link to the session.
 
-After a connection failure, the listener retries from its last event on the same queue. If Zulip expires the queue, the listener emits a warning and opens a new queue. Check Zulip for messages missed during the gap. If Zulip refuses the API key, the listener reloads the profile and checks that the new key belongs to the same bot. If the key is unchanged, refresh enrollment and restart the listener.
+After a connection failure, the listener retries from its last event on the same queue. If Zulip expires the queue, the listener emits a warning and opens a new queue. Check Zulip for messages missed during the gap. If Zulip refuses the API key, the listener reloads the profile and checks that the new key belongs to the same bot. If the key is unchanged, refresh the broker enrollment or repeat the import with the updated private profile. Then restart the listener.
 
 ## Run the tests
 

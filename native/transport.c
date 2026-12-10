@@ -37,7 +37,7 @@ _Static_assert(sizeof(curl_off_t) == sizeof(int64_t), "Pony progress callback us
 
 int zml_request(const char *url, const char *auth, const char *form, const char *proxy,
                 const char *ca_file, const char *ca_dir, int clear_ca_dir, int native_ca,
-                const char *agent, long connect_seconds, long stall_seconds, long min_rate,
+                const char *agent, long connect_seconds, long stall_seconds, long min_rate, long total_seconds,
                 curl_write_callback append, read_status accept, void *state,
                 int bound, curl_xferinfo_callback progress, void *selection, int *http)
 {
@@ -62,6 +62,7 @@ int zml_request(const char *url, const char *auth, const char *form, const char 
   SET(CURLOPT_SSL_VERIFYPEER, 1L);
   SET(CURLOPT_NOSIGNAL, 1L);
   SET(CURLOPT_CONNECTTIMEOUT, connect_seconds);
+  SET(CURLOPT_TIMEOUT, total_seconds);
   SET(CURLOPT_LOW_SPEED_LIMIT, min_rate);
   SET(CURLOPT_LOW_SPEED_TIME, stall_seconds);
   SET(CURLOPT_USERAGENT, agent);

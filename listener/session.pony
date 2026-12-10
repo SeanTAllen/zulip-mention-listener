@@ -242,6 +242,10 @@ actor _Session
         let id =
           try _Number(obj("user_id")?, 1)?
           else return _Number.failure() end
+        match profile.imported_id
+        | let expected: I64 if expected != id =>
+          return _Failure("The imported profile belongs to another Zulip user.")
+        end
         match _id
         | let prior: I64 if prior != id =>
           return _Failure(
@@ -368,11 +372,19 @@ actor _Session
     match \exhaustive\ _Profiles.load(_auth, _path)
     | let err: _Failure => _fail(err.message)
     | let p: _Profile =>
-      if (p.email != old.email) or (p.site != old.site) then
+      if (p.email != old.email) or (p.site != old.site) or
+        (p.imported_id isnt old.imported_id)
+      then
         _fail("The refreshed Zulip profile has a different identity.")
       elseif p.key == old.key then
-        _fail("Zulip refused authentication. " +
-          "Refresh enrollment and restart the listener.")
+        match p.imported_id
+        | let id: I64 =>
+          _fail("Zulip refused authentication. Repeat --import-profile " +
+            id.string() + " with the new key, then restart the listener.")
+        else
+          _fail("Zulip refused authentication. " +
+            "Refresh enrollment and restart the listener.")
+        end
       else
         _profile = p
         _verify_user = true

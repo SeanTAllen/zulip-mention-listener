@@ -162,6 +162,7 @@ int zml_enroll_write(const char *path, const char *data, size_t size)
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 #include "../launch/windows_spawn.h"
 #pragma comment(lib, "advapi32.lib")
 
@@ -257,6 +258,28 @@ int zml_enroll_stat(const char *path, int secret)
   return result;
 }
 
+static BOOL directory_id(const char *path, FILE_ID_INFO *id)
+{
+  wchar_t *wide = zml_windows_wide(path);
+  if (!wide) return FALSE;
+  HANDLE dir = CreateFileW(wide, FILE_READ_ATTRIBUTES,
+    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+    FILE_FLAG_BACKUP_SEMANTICS, NULL);
+  free(wide);
+  if (dir == INVALID_HANDLE_VALUE) return FALSE;
+  BOOL ok = GetFileInformationByHandleEx(dir, FileIdInfo, id, sizeof *id);
+  CloseHandle(dir);
+  return ok;
+}
+
+int zml_enroll_same_directory(const char *left, const char *right)
+{
+  FILE_ID_INFO a, b;
+  return directory_id(left, &a) && directory_id(right, &b) &&
+    a.VolumeSerialNumber == b.VolumeSerialNumber &&
+    !memcmp(&a.FileId, &b.FileId, sizeof a.FileId);
+}
+
 static int create_dir(const char *path, BOOL allow_existing)
 {
   wchar_t *wide = zml_windows_wide(path);
@@ -346,3 +369,17 @@ int zml_enroll_write(const char *path, const char *data, size_t size)
   return ok != FALSE;
 }
 #endif
+
+#include <stdio.h>
+
+size_t zml_enroll_input(unsigned char *data, size_t capacity)
+{
+#ifdef _WIN32
+  int fd = _fileno(stdin);
+  if (fd < 0 || _isatty(fd) || _setmode(fd, _O_BINARY) == -1) return 0;
+#else
+  if (isatty(fileno(stdin))) return 0;
+#endif
+  size_t count = fread(data, 1, capacity, stdin);
+  return !ferror(stdin) && count < capacity ? count : 0;
+}

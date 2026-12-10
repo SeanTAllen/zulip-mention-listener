@@ -4,8 +4,8 @@ import socket
 import threading
 
 
-def connect_proxy(cleanup, origin_port):
-    target = f"localhost:{origin_port}"
+def connect_proxy(cleanup, origin_port, *, target_port=None):
+    target = f"localhost:{target_port or origin_port}"
     requests = []
 
     class Proxy(http.server.BaseHTTPRequestHandler):

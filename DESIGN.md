@@ -55,7 +55,9 @@ The executable also accepts `--profile PATH` for immediate use with a bot profil
 
 The packaged `zulip-enroll` command runs the listener’s Pony enrollment client. Setup uses the caller’s OpenSSH configuration to register the environment’s Ed25519 public key. The registration service returns the broker address and host key. A separate SSH connection pins that host key and presents only the environment key. The client verifies the environment and Zulip site before it saves the endpoint. OpenSSH supplies host verification, SSH agent support, and interactive authentication for the setup connection.
 
-Each session has a random capability. The client saves it before contacting the broker. A retry uses the same capability even if the first reply was lost. The client verifies the returned identity before replacing the private profile. Setup and session locks use the same files and OS locking operations as the previous client.
+Each broker enrollment has a random capability. The client saves it before contacting the broker. A retry uses the same capability even if the first reply was lost. The client verifies the returned identity before replacing the private profile. Setup and session locks use the same files and OS locking operations as the previous client.
+
+An imported session has a private profile with a verified numeric bot ID. It has no broker capability. Import checks the credentials with the configured site's `users/me` endpoint under the session lock. It saves the profile and ID in one atomic replacement. Later enrollment returns that profile. The listener checks the saved ID before registering and after a credential refresh.
 
 ## Codex launcher
 
