@@ -11,7 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
-from scripted_zulip import EXECUTABLE, ScriptedZulip
+from scripted_zulip import EXECUTABLE, PERSONAL, ScriptedZulip, message_event
 
 
 COMMAND = EXECUTABLE.with_name("zulip-enroll" + (".exe" if os.name == "nt" else ""))
@@ -409,3 +409,198 @@ class Enrollment(ScriptedZulip):
                     self.assertIn("HTTP 418", child.stdout)
                     self.assertEqual(self.server.seen, [("GET", "/api/v1/users/me", {}, auth)])
                     self.server.seen.clear()
+
+
+class ImportedEnrollment(ScriptedZulip):
+    def setUp(self):
+        super().setUp()
+        from https_proxy import connect_proxy
+
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name)
+        self.env = environment(self.home)
+        for key in list(self.env):
+            if key.lower() in ("https_proxy", "http_proxy", "all_proxy", "no_proxy", "ssl_cert_dir"):
+                del self.env[key]
+        proxy, _ = connect_proxy(self.addCleanup, self.server.server_port, target_port=443)
+        self.env.update(https_proxy=proxy, SSL_CERT_FILE=str(self.cert), CODEX_THREAD_ID="restored")
+        self.invoke("setup")
+        prefix = self.home / ".config/pony-zulip"
+        endpoint = prefix / "endpoint.json"
+        route = json.loads(endpoint.read_bytes())
+        route["site"] = "https://localhost"
+        endpoint.write_text(json.dumps(route))
+        self.target = prefix / "sessions" / hashlib.sha256(b"codex:restored").hexdigest() / "zuliprc"
+        self.email = "agent-" + "1" * 40 + "-bot@localhost"
+        self.source = f"[api]\nsite=https://localhost\nemail={self.email}\nkey={'a' * 32}\n"
+        self.bot = {"is_bot": True, "user_id": 162, "email": self.email}
+
+    def invoke(self, *args, source="", check=True):
+        result = subprocess.run([COMMAND, *args], env=self.env, input=source.encode(), capture_output=True,
+                                check=check, timeout=10)
+        return subprocess.CompletedProcess(result.args, result.returncode,
+                                           result.stdout.decode(), result.stderr.decode())
+
+    def test_import_and_resume(self):
+        self.server.actions.append((200, self.bot))
+        source = self.source + "#" + "x" * (8191 - len(self.source))
+        result = self.invoke("--import-profile", "162", source=source)
+        self.assertEqual(Path(result.stdout.strip()), self.target)
+        self.assertNotIn("a" * 32, result.stdout + result.stderr)
+        self.assertEqual(self.target.read_text(), self.source + "listener_imported_user_id=162\n")
+        self.assertFalse(self.target.with_name("capability").exists())
+        if os.name != "nt":
+            self.assertEqual(self.target.stat().st_mode & 0o777, 0o600)
+        ssh_log = self.home / "ssh-args"
+        before = ssh_log.read_bytes()
+        for _ in range(2):
+            result = self.invoke("Restored bot")
+            self.assertEqual(Path(result.stdout.strip()), self.target)
+        self.assertEqual(ssh_log.read_bytes(), before)
+        self.assertEqual([item[1] for item in self.server.seen], ["/api/v1/users/me"])
+        before = self.target.read_bytes()
+        for expected, source in (("163", self.source), ("162", self.source.replace(self.email, self.email.replace("1", "2")))):
+            self.server.actions = [(200, {**self.bot, "user_id": int(expected), "email": source.split("email=")[1].splitlines()[0]})]
+            result = self.invoke("--import-profile", expected, source=source, check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(self.target.read_bytes(), before)
+            self.assertEqual(len(self.server.seen), 1)
+        self.server.actions.clear()
+        self.server.actions.append((200, self.bot))
+        self.invoke("--import-profile", "162", source=self.source.replace("a" * 32, "b" * 32))
+        self.assertIn("b" * 32, self.target.read_text())
+
+    def test_rejected_import_leaves_fresh_session_available(self):
+        for args in (["--import-profile"], ["--import-profile", "162", "name"],
+                     ["--session=", "--import-profile", "162"]):
+            self.assertEqual(self.invoke(*args, check=False).returncode, 2)
+            self.assertFalse(self.target.parent.exists())
+        for expected, source in (("0", self.source), ("+162", self.source),
+                                 ("999999999999999999999", self.source),
+                                 ("162", self.source + "#" * 8193),
+                                 ("162", self.source.replace("localhost", "other.invalid")),
+                                 ("162", self.source + "cert_bundle=from-source\n"),
+                                 ("162", self.source + "listener_imported_user_id=oops\n")):
+            result = self.invoke("--import-profile", expected, source=source, check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("a" * 32, result.stdout + result.stderr)
+        malformed = self.invoke("--import-profile", "162", source="not an INI file", check=False)
+        self.assertIn("[api]", malformed.stderr)
+        self.assertEqual(self.server.seen, [])
+        for reply in ((401, {}), (200, {**self.bot, "user_id": 163}), (200, {**self.bot, "is_bot": False}),
+                      (200, {**self.bot, "email": "different@localhost"}),
+                      (200, {**self.bot, "padding": "x" * (1024 * 1024)})):
+            self.server.actions.append(reply)
+            self.assertNotEqual(self.invoke("--import-profile", "162", source=self.source, check=False).returncode, 0)
+            self.assertFalse(self.target.exists())
+            self.assertFalse(self.target.with_name("capability").exists())
+        self.assertEqual([r[1] for r in self.server.seen], ["/api/v1/users/me"] * 5)
+        (self.home / "reply.json").write_text(json.dumps({"site": "https://localhost", "email": self.email, "key": "a" * 32}))
+        self.invoke("import-profile")
+        previous = self.target.read_bytes()
+        self.server.actions = [(200, self.bot)]
+        self.assertNotEqual(self.invoke("--import-profile", "162", source=self.source, check=False).returncode, 0)
+        self.assertEqual(self.target.read_bytes(), previous)
+        self.assertEqual(len(self.server.actions), 1)
+        self.target.unlink()
+        self.assertNotEqual(self.invoke("--import-profile", "162", source=self.source, check=False).returncode, 0)
+        self.assertFalse(self.target.exists())
+        self.assertEqual(len(self.server.actions), 1)
+
+    def test_listener_checks_imported_id_before_registering(self):
+        self.server.actions.append((200, self.bot))
+        self.invoke("--import-profile", "162", source=self.source)
+        saved = self.target.read_text()
+        for marker in ("listener_imported_user_id=163", ""):
+            def rotate():
+                self.target.write_text(saved.replace("a" * 32, "b" * 32).replace("listener_imported_user_id=162", marker))
+                return 401, {}
+            self.target.write_text(saved)
+            self.server.actions = [rotate]
+            child = subprocess.run([EXECUTABLE, "--profile", self.target], env=self.env,
+                                   capture_output=True, text=True, timeout=10)
+            self.assertEqual(child.returncode, 1)
+            self.assertIn("different identity", child.stdout + child.stderr)
+        self.target.write_text(saved)
+        self.server.actions = [(200, {**self.bot, "user_id": 163})]
+        child = subprocess.run([EXECUTABLE, "--profile", self.target], env=self.env,
+                               capture_output=True, text=True, timeout=10)
+        self.assertEqual(child.returncode, 1)
+        self.assertIn("another Zulip user", child.stdout + child.stderr)
+        self.server.actions = [(401, {})]
+        child = subprocess.run([EXECUTABLE, "--profile", self.target], env=self.env,
+                               capture_output=True, text=True, timeout=10)
+        self.assertIn("--import-profile 162", child.stdout + child.stderr)
+        self.assertEqual({request[1] for request in self.server.seen}, {"/api/v1/users/me"})
+
+    def test_launcher_session_namespaces(self):
+        del self.env["CODEX_THREAD_ID"]
+        for args, name in (([], "claude:restored"), (["--session", "antigravity:restored"], "explicit:antigravity:restored")):
+            self.env["CLAUDE_CODE_SESSION_ID"] = "restored"
+            self.server.actions.append((200, self.bot))
+            result = self.invoke(*args, "--import-profile", "162", source=self.source)
+            path = Path(result.stdout.strip())
+            self.assertEqual(path.parent.name, hashlib.sha256(name.encode()).hexdigest())
+            self.assertEqual(Path(self.invoke(*args, "Restored bot").stdout.strip()), path)
+
+    @unittest.skipIf(os.name == "nt", "POSIX terminal fixture")
+    def test_refuses_interactive_input(self):
+        import pty
+        master, slave = pty.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        result = subprocess.run([COMMAND, "--import-profile", "162"], env=self.env, stdin=slave,
+                                capture_output=True, text=True, timeout=5)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Redirect", result.stderr)
+        self.assertFalse(self.target.exists())
+
+    def test_restored_codex_listener_authenticates_on_restart(self):
+        self.server.actions = [(200, self.bot)]
+        self.invoke("--import-profile", "162", source=self.source)
+        auth = "Basic " + base64.b64encode(f"{self.email}:{'a' * 32}".encode()).decode()
+        for mid in (631, 632):
+            self.server.seen.clear()
+            mention = message_event(message_id=mid, content=PERSONAL.replace('"21"', '"162"'))
+            self.server.actions = [(200, self.bot), (200, {"queue_id": "trial", "last_event_id": 0}),
+                                   (200, {"events": [mention]}), (418, {})]
+            result = subprocess.run([EXECUTABLE, "--codex", "restored"], env=self.env,
+                                    capture_output=True, text=True, timeout=10)
+            self.assertIn("HTTP 418", result.stdout)
+            self.assertIn("Listening for Zulip mentions.", result.stderr)
+            mentions = [line for line in result.stdout.splitlines() if line.startswith("Zulip mention:")]
+            self.assertEqual(mentions, [f"Zulip mention: https://localhost/#narrow/id/{mid}"])
+            self.assertEqual([(r[1], r[3]) for r in self.server.seen],
+                             [(f"/api/v1/{path}", auth) for path in ("users/me", "server_settings", "register", "events", "events")])
+
+    @unittest.skipUnless(os.name == "nt", "Windows enrollment home")
+    def test_shadowing_shell_profile_blocks_import(self):
+        other = self.home / "shell-home"
+        shadow = other / self.target.relative_to(self.home)
+        shadow.parent.mkdir(parents=True)
+        shadow.write_text(self.source)
+        self.env["HOME"] = str(other)
+        result = self.invoke("--import-profile", "162", source=self.source, check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("under HOME", result.stderr)
+        self.assertFalse(self.target.exists())
+        self.assertEqual(self.server.seen, [])
+        shadow.unlink()
+        self.server.actions = [(200, self.bot)]
+        self.assertEqual(Path(self.invoke("--import-profile", "162", source=self.source).stdout.strip()), self.target)
+
+    @unittest.skipUnless(os.name == "nt", "Windows directory junction")
+    def test_alias_for_enrollment_home_can_resume_and_rotate(self):
+        with tempfile.TemporaryDirectory() as temp:
+            alias = Path(temp) / "shell-home"
+            subprocess.run(["cmd", "/c", "mklink", "/J", alias, self.home], check=True, capture_output=True)
+            try:
+                self.env["HOME"] = str(alias)
+                for key in ("a", "b"):
+                    self.server.actions = [(200, self.bot)]
+                    result = self.invoke("--import-profile", "162", source=self.source.replace("a" * 32, key * 32))
+                    self.assertEqual(Path(result.stdout.strip()), self.target)
+                    self.assertEqual(Path(self.invoke("Restored bot").stdout.strip()), self.target)
+            finally:
+                alias.rmdir()

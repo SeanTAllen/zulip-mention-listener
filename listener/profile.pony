@@ -17,6 +17,7 @@ class val _Profile
   let site: String
   let email: String
   let key: String
+  let imported_id: (I64 | None)
   let authorization: String
   let ca: (String | None)
 
@@ -24,13 +25,15 @@ class val _Profile
     site': String,
     email': String,
     key': String,
-    ca': (String | None)) ?
+    ca': (String | None),
+    imported_id': (I64 | None) = None) ?
   =>
     site = _Origin(site')?
     email = email'
     key = key'
     authorization = "Authorization: Basic " + Base64.encode(email + ":" + key)
     ca = ca'
+    imported_id = imported_id'
     if (email.size() == 0) or (key.size() == 0) then error end
     match ca
     | let path: String =>
@@ -92,7 +95,28 @@ primitive _Profiles
       _field(api, defaults, "site")?,
       _field(api, defaults, "email")?,
       _field(api, defaults, "key")?,
-      ca)?
+      ca,
+      _imported_id(api, defaults)?)?
+
+  fun imported_id(text: String): (I64 | None) ? =>
+    (let api, let defaults) = _ini(text)?
+    _imported_id(api, defaults)?
+
+  fun user_id(value: String): I64 ? =>
+    for c in value.values() do if (c < '0') or (c > '9') then error end end
+    let id = value.i64(10)?
+    if id < 1 then error end
+    id
+
+  fun _imported_id(
+    api: Map[String, String] box,
+    defaults: Map[String, String] box)
+    : (I64 | None) ?
+  =>
+    let field = "listener_imported_user_id"
+    if api.contains(field) or defaults.contains(field) then
+      user_id(_field(api, defaults, field)?)?
+    end
 
   fun identity(text: String): (String, String) ? =>
     (let api, let defaults) = _ini(text)?

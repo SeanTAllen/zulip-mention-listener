@@ -3,15 +3,22 @@ use "crypto"
 use "files"
 use "json"
 
+use @zml_enroll_input[USize](data: Pointer[U8] tag, capacity: USize)
+
+use @zml_enroll_same_directory[I32](a: Pointer[U8] tag, b: Pointer[U8] tag)
+  if windows
+
 primitive _EnrollCommand
   fun apply(env: Env) =>
     let usage =
       "Usage: zulip-enroll setup [user@host] | " +
-        "zulip-enroll [--session ID] [--] \"Display name\""
+        "zulip-enroll [--session ID] [--] \"Display name\" | " +
+        "zulip-enroll [--session ID] --import-profile USER_ID < private-zuliprc"
     try
       let count = env.args(2)?.usize()?
       let positional = Array[String]
       var id: (String | None) = None
+      var imported_id: (I64 | None) = None
       var literal = false
       var i: USize = 1
       while i <= count do
@@ -26,27 +33,40 @@ primitive _EnrollCommand
         elseif not literal and arg.at("--") then
           let equals_at = try arg.find("=")?.usize() else arg.size() end
           let opt = arg.trim(0, equals_at)
-          if (opt.size() < 3) or not "--session".at(opt) then error end
-          if equals_at < arg.size() then id = arg.trim(equals_at + 1)
-          else
-            i = i + 1
-            if i > count then error end
-            let value = _LauncherArg(env, i)?
-            if _option_like(value) then error end
-            id = value
-          end
+          if (opt != "--import-profile") and
+            ((opt.size() < 3) or not "--session".at(opt))
+          then error end
+          let value =
+            if equals_at < arg.size() then arg.trim(equals_at + 1)
+            else
+              i = i + 1
+              if i > count then error end
+              let value = _LauncherArg(env, i)?
+              if _option_like(value) then error end
+              value
+            end
+          if opt == "--import-profile" then
+            if imported_id isnt None then error end
+            imported_id = _Profiles.user_id(value)?
+          else id = value end
         elseif not literal and _option_like(arg) then error
         else positional.push(arg) end
         i = i + 1
       end
-      let name = positional(0)?
+      let name =
+        if imported_id is None then positional(0)?
+        elseif positional.size() == 0 then ""
+        else error end
       if name == "setup" then
         if (id isnt None) or (positional.size() > 2) then error end
         let host = try positional(1)? else "" end
         _EnrollSetup(env, if host == "" then "sean@pony-services" else host end)
       else
-        if positional.size() != 1 then error end
+        if (imported_id is None) and (positional.size() != 1) then error end
         let explicit = try id as String else "" end
+        if (imported_id isnt None) and (id isnt None) and
+          (explicit.size() == 0)
+        then error end
         let codex = _AgyCommand._var(env, "CODEX_THREAD_ID")
         let claude = _AgyCommand._var(env, "CLAUDE_CODE_SESSION_ID")
         let session: String =
@@ -58,7 +78,24 @@ primitive _EnrollCommand
             env.exitcode(1)
             return
           end
-        _EnrollSession(env, name, session)
+        match imported_id
+        | let expected: I64 =>
+          let bytes = recover iso Array[U8].init(0, 8193) end
+          let size = @zml_enroll_input(bytes.cpointer(), bytes.size())
+          if size == 0 then
+            _Output.status("Redirect a private profile of at most 8192 bytes.")
+            env.exitcode(1)
+            return
+          end
+          bytes.truncate(size)
+          try
+            let profile = _Profiles.parse(String.from_array(consume bytes))?
+            _EnrollSession(env, name, session, (expected, profile))
+          else
+            _Output.status("Check the [api] section of the source profile.")
+            env.exitcode(1)
+          end
+        else _EnrollSession(env, name, session) end
       end
     else _Output.status(usage); env.exitcode(2) end
 
@@ -110,7 +147,12 @@ actor _EnrollSession is _EnrollClient
   var _expected: (String | None) = None
   var _reason: String = "Cannot open the enrollment directory."
 
-  new create(env: Env, name: String, session: String) =>
+  new create(
+    env: Env,
+    name: String,
+    session: String,
+    handoff: ((I64, _Profile) | None) = None)
+  =>
     _env = env
     try
       let store = _EnrollStore(env)?
@@ -121,7 +163,8 @@ actor _EnrollSession is _EnrollClient
       _route = route
       let domain = _EnrollText.domain(route.site)?
       let sessions = Path.join(store.root, "sessions")
-      let dir = Path.join(sessions, _EnrollText.digest(session)?)
+      let digest = _EnrollText.digest(session)?
+      let dir = Path.join(sessions, digest)
       _reason = "Check the session directory and restrict profile access."
       store.dir(sessions)?
       store.dir(dir)?
@@ -130,7 +173,59 @@ actor _EnrollSession is _EnrollClient
       _profile = Path.join(dir, "zuliprc")
       let prior = store.file(_profile, true)?
       _reason = "Restore the original capability and restrict read access."
-      if not store.file(capability, true)? then
+      let has_cap = store.file(capability, true)?
+      _reason = "Restore the original session zuliprc."
+      let previous = if prior then store.read(_profile)? else "" end
+      let imported = if prior then _Profiles.imported_id(previous)? end
+      ifdef windows then
+        if ((handoff isnt None) or (imported isnt None)) and
+          not session.at("explicit:")
+        then
+          let home = _AgyCommand._var(env, "HOME")
+          let native_home = _AgyCommand._home_dir(env)
+          if (home.size() > 0) and (Path.clean(home) != Path.clean(native_home))
+          then
+            _reason = "Check for a conflicting session profile under HOME."
+            let alt = Path.join(home, ".config/pony-zulip/sessions/" + digest)
+            let path = Path.join(alt, "zuliprc")
+            if (store.state(path, true)? != 0) and
+              (@zml_enroll_same_directory(alt.cstring(), dir.cstring()) == 0)
+            then error end
+          end
+        end
+      end
+      match handoff
+      | (let expected: I64, let source: _Profile) =>
+        _reason = "This session already belongs to a different enrollment."
+        if has_cap or (prior and (imported isnt expected)) then error end
+        if prior then
+          (let site, let email) = _Profiles.identity(previous)?
+          if (site != source.site) or (email != source.email) then error end
+        end
+        _reason = "Cannot verify the imported bot against the configured site."
+        _EnrollImport.verify(source, route.site, domain, expected)?
+        let contents: String =
+          "[api]\nsite=" + source.site + "\nemail=" + source.email +
+          "\nkey=" + source.key + "\nlistener_imported_user_id=" +
+          expected.string() + "\n"
+        _reason = "Cannot save the verified bot profile."
+        store.save(_profile, contents)?
+        store.unlock()
+        _Output.notice(_profile)
+        return
+      end
+      if imported isnt None then
+        _reason = "Check the imported profile and the configured Zulip site."
+        let saved = _Profiles.parse(previous)?
+        if has_cap or not _EnrollImport.valid(saved, route.site, domain) then
+          error
+        end
+        store.unlock()
+        _Output.notice(_profile)
+        return
+      end
+      _reason = "Restore the original capability and restrict read access."
+      if not has_cap then
         if prior then error end
         store.save(capability, ToHexString(RandBytes(32)?))?
       end
@@ -142,7 +237,7 @@ actor _EnrollSession is _EnrollClient
         .update("target", target)
       if prior then
         _reason = "Restore the original session zuliprc."
-        (let site, let email) = _Profiles.identity(store.read(_profile)?)?
+        (let site, let email) = _Profiles.identity(previous)?
         if (site != route.site) or not _EnrollText.email(email, domain) then
           error
         end
@@ -189,3 +284,27 @@ actor _EnrollSession is _EnrollClient
     end
     _Output.status(_reason)
     _env.exitcode(1)
+
+primitive _EnrollImport
+  fun valid(p: _Profile, site: String, domain: String): Bool =>
+    (p.site == site) and (p.ca is None) and
+      _EnrollText.email(p.email, domain) and _EnrollText.api_key(p.key)
+
+  fun verify(p: _Profile, site: String, domain: String, expected: I64) ? =>
+    if not valid(p, site, domain) or
+      ((p.imported_id isnt None) and (p.imported_id isnt expected))
+    then error end
+    (let status, let body) =
+      _Transport(
+        p,
+        _Verify.path(),
+        None,
+        false,
+        None where total_seconds = 30, max_bytes = 1024 * 1024)
+    if (status as I32) != 200 then error end
+    let user = _EnrollText.json(body)?
+    if ((user("result")? as String) != "success") or
+      (user("is_bot")? isnt true) or
+      ((user.get_or_else("email", p.email) as String) != p.email) or
+      (_Number(user("user_id")?, 1)? != expected)
+    then error end

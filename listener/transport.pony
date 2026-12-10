@@ -9,7 +9,8 @@ use @zml_request[I32](url: Pointer[U8] tag, auth: Pointer[U8] tag,
   form: Pointer[U8] tag, proxy: Pointer[U8] tag, ca_file: Pointer[U8] tag,
   ca_dir: Pointer[U8] tag, clear_ca_dir: I32, native_ca: I32,
   agent: Pointer[U8] tag, connect_seconds: ILong, stall_seconds: ILong,
-  min_rate: ILong, append: @{(Pointer[U8], USize, USize, _Response ref): USize},
+  min_rate: ILong, total_seconds: ILong,
+  append: @{(Pointer[U8], USize, USize, _Response ref): USize},
   accept: @{(_Response ref, I32): I32},
   state: _Response ref, bound: I32,
   progress: @{(_BindingProgress ref, I64, I64, I64, I64): I32},
@@ -26,7 +27,9 @@ primitive _Transport
     target: String,
     form: (String | None),
     read_bad_request: Bool,
-    selection: (_BindingSelection | None))
+    selection: (_BindingSelection | None),
+    total_seconds: ILong = 0,
+    max_bytes: USize = USize.max_value())
     : (_RequestStatus, String)
   =>
     let url: String = profile.site + "/api/v1/" + target
@@ -50,7 +53,7 @@ primitive _Transport
     var result: _RequestStatus = _Interrupted
     let body: String =
       recover val
-        let response = _Response(read_bad_request)
+        let response = _Response(read_bad_request, max_bytes)
         let progress =
           match selection
           | let s: _BindingSelection => _BindingProgress(s)
@@ -70,6 +73,7 @@ primitive _Transport
             90,
             90,
             1,
+            total_seconds,
             addressof _Response._write,
             addressof _Response._accept,
             response,
@@ -112,8 +116,11 @@ primitive _Transport
 class _Response
   let body: String ref = String
   let _read_bad_request: Bool
+  let _max_bytes: USize
 
-  new create(read_bad_request: Bool) => _read_bad_request = read_bad_request
+  new create(read_bad_request: Bool, max_bytes: USize = USize.max_value()) =>
+    _read_bad_request = read_bad_request
+    _max_bytes = max_bytes
 
   fun wants_body(status: I32): Bool =>
     (status < 300) or (status == 429) or
@@ -140,6 +147,7 @@ class _Response
     : USize
   =>
     let len = size * count
+    if len > (response._max_bytes - response.body.size()) then return 0 end
     response.body.append(String.copy_cpointer(data, len))
     len
 
