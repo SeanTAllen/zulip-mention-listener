@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file. This projec
 ### Added
 
 - Include the Zulip enrollment client in listener releases ([PR #36](https://github.com/SeanTAllen/zulip-mention-listener/pull/36))
+- Keep a session’s Zulip bot when moving to another machine ([PR #46](https://github.com/SeanTAllen/zulip-mention-listener/pull/46))
 
 ### Changed
 
