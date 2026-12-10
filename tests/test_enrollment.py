@@ -446,7 +446,7 @@ class ImportedEnrollment(ScriptedZulip):
         self.server.actions.append((200, self.bot))
         source = self.source + "#" + "x" * (8191 - len(self.source))
         result = self.invoke("--import-profile", "162", source=source)
-        self.assertEqual(Path(result.stdout.strip()), self.target)
+        self.assertTrue(self.target.samefile(result.stdout.strip()))
         self.assertNotIn("a" * 32, result.stdout + result.stderr)
         self.assertEqual(self.target.read_text(), self.source + "listener_imported_user_id=162\n")
         self.assertFalse(self.target.with_name("capability").exists())
@@ -456,7 +456,7 @@ class ImportedEnrollment(ScriptedZulip):
         before = ssh_log.read_bytes()
         for _ in range(2):
             result = self.invoke("Restored bot")
-            self.assertEqual(Path(result.stdout.strip()), self.target)
+            self.assertTrue(self.target.samefile(result.stdout.strip()))
         self.assertEqual(ssh_log.read_bytes(), before)
         self.assertEqual([item[1] for item in self.server.seen], ["/api/v1/users/me"])
         before = self.target.read_bytes()
@@ -588,7 +588,7 @@ class ImportedEnrollment(ScriptedZulip):
         self.assertEqual(self.server.seen, [])
         shadow.unlink()
         self.server.actions = [(200, self.bot)]
-        self.assertEqual(Path(self.invoke("--import-profile", "162", source=self.source).stdout.strip()), self.target)
+        self.assertTrue(self.target.samefile(self.invoke("--import-profile", "162", source=self.source).stdout.strip()))
 
     @unittest.skipUnless(os.name == "nt", "Windows directory junction")
     def test_alias_for_enrollment_home_can_resume_and_rotate(self):
@@ -600,7 +600,7 @@ class ImportedEnrollment(ScriptedZulip):
                 for key in ("a", "b"):
                     self.server.actions = [(200, self.bot)]
                     result = self.invoke("--import-profile", "162", source=self.source.replace("a" * 32, key * 32))
-                    self.assertEqual(Path(result.stdout.strip()), self.target)
-                    self.assertEqual(Path(self.invoke("Restored bot").stdout.strip()), self.target)
+                    self.assertTrue(self.target.samefile(result.stdout.strip()))
+                    self.assertTrue(self.target.samefile(self.invoke("Restored bot").stdout.strip()))
             finally:
                 alias.rmdir()
