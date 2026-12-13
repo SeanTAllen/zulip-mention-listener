@@ -203,7 +203,7 @@ The launcher tests supply their own Codex app server and terminal. ShellCheck is
 
 | Command | What it checks |
 | --- | --- |
-| `make test` | Builds the listener and runs PonyTest and the Python process tests. The enrollment tests require OpenSSH `ssh-keygen` and use a local SSH fixture. Set `ZML_LEGACY_ENROLL` to a copy of the previous Python client to also run the mixed-version tests. The stable Ubuntu CI job runs both. |
+| `make test` | Builds the listener and runs PonyTest and the Python process tests. The enrollment tests require OpenSSH `ssh-keygen` and use a local SSH fixture. Set `ZML_LEGACY_ENROLL` to a copy of the previous Python client to also run the mixed-version tests. The Ubuntu CI test job runs both. |
 | `make contract` | Runs the executable as a separate process against local fixtures. Use this fast suite to check its command-line behavior. |
 | `make acceptance` | Starts a disposable Zulip 13.3 realm. Checks message filtering with real bots, then tests idle delivery, busy delivery, session isolation, exit, forced kill, and resume in two real Claude Code sessions. Removes the test realm on exit. |
 

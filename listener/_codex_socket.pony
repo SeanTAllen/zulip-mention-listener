@@ -2,7 +2,7 @@ use @zml_codex_connect[Pointer[None]](socket: Pointer[U8] tag,
   url: Pointer[U8] tag)
 use @curl_easy_recv[I32](handle: Pointer[None], buffer: Pointer[U8] tag,
   capacity: USize, count: Pointer[USize])
-use @curl_easy_send[I32](handle: Pointer[None], buffer: Pointer[U8] tag,
+use @curl_easy_send[I32](handle: Pointer[None], buffer: USize,
   length: USize, count: Pointer[USize])
 use @curl_easy_cleanup[None](handle: Pointer[None])
 
@@ -45,7 +45,7 @@ class _CodexSocket
     match
       @curl_easy_send(
         _handle,
-        data.cpointer(offset),
+        data.cpointer().usize() + offset,
         data.size() - offset,
         addressof count)
     | 0 => count

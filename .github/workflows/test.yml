@@ -20,8 +20,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          version=$(gh api repos/ponylang/ponyc/releases/latest --jq .tag_name)
-          sh .ci-scripts/install-ponyc.sh release "$version"
+          sh .ci-scripts/install-ponyc.sh nightly latest
           echo "$HOME/.local/share/ponyup/bin" >> "$GITHUB_PATH"
       - run: shellcheck tests/acceptance.sh tests/realm/realm.sh
       - name: Download the previous enrollment client for compatibility tests

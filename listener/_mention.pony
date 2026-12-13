@@ -3,8 +3,7 @@ use @zml_html[I32](bytes: Pointer[U8] tag, len: USize, state: _Mention ref,
   finish: @{(_Mention ref, Pointer[U8])})
 use @strcmp[I32](lhs: Pointer[U8] tag, rhs: Pointer[U8] tag)
 
-use @memcpy[Pointer[None]](dst: Pointer[None] tag, src: Pointer[None] tag,
-  size: USize)
+use @memcpy[Pointer[None]](dst: Pointer[None] tag, src: USize, size: USize)
 
 class _Mention
   let _id: String
@@ -60,7 +59,8 @@ class _Mention
 
   fun @_slot(attrs: Pointer[Pointer[U8]], i: USize): Pointer[U8] =>
     var value = Pointer[U8]
-    @memcpy(addressof value, attrs.offset(i), USize(0).bytewidth())
+    let width = USize(0).bytewidth()
+    @memcpy(addressof value, attrs.usize() + (i * width), width)
     value
 
   fun @_end(state: _Mention ref, name: Pointer[U8]) =>
