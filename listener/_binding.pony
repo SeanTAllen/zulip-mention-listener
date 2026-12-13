@@ -15,7 +15,7 @@ use @memcmp[I32](left: Pointer[U8] tag, right: Pointer[U8] tag, size: USize)
 use @zml_pipe_try_write[I32](data: Pointer[U8] tag, size: U32)
 use @zml_process_birth[I32](pid: U32, stamp: Pointer[U64]) if not linux
 use @strtoul[ULong](s: Pointer[U8] tag, stop: Pointer[Pointer[U8]], base: I32)
-use @strtoull[U64](s: Pointer[U8] tag, stop: Pointer[Pointer[U8]], base: I32)
+use @strtoull[U64](s: USize, stop: Pointer[Pointer[U8]], base: I32)
 use @exit[None](status: I32)
 
 primitive _BindingBuffer
@@ -64,7 +64,7 @@ primitive _BindingOwner
     let offset = dash.usize() - data.usize()
     if not name.at("-", offset.isize()) then return false end
     var stop = Pointer[U8]
-    let stamp = @strtoull(data.offset(offset + 1), addressof stop, 10)
+    let stamp = @strtoull(data.usize() + offset + 1, addressof stop, 10)
     if (stamp == 0) or ((stop.usize() - data.usize()) != name.size()) then
       return false
     end
