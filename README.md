@@ -209,9 +209,11 @@ The launcher tests supply their own Codex app server and terminal. ShellCheck is
 | --- | --- |
 | `make test` | Builds the listener and runs PonyTest and the Python process tests. The enrollment tests require OpenSSH `ssh-keygen` and use a local SSH fixture. Set `ZML_LEGACY_ENROLL` to a copy of the previous Python client to also run the mixed-version tests. The Ubuntu CI test job runs both. |
 | `make contract` | Runs the executable as a separate process against local fixtures. Use this fast suite to check its command-line behavior. |
-| `make acceptance` | Starts a disposable Zulip 13.3 realm. Checks message filtering with real bots, then tests idle delivery, busy delivery, session isolation, exit, forced kill, and resume in two real Claude Code sessions. Removes the test realm on exit. |
+| `make acceptance` | Starts a disposable Zulip 13.3 realm. Checks message filtering with real bots, then tests idle delivery, busy delivery, session isolation, exit, forced kill, resume and recovery after a pause in real Claude Code sessions. Removes the test realm on exit. |
 
 `make contract` and `make acceptance` run the executable already at `bin/zulip-mention-listener`. To check a prebuilt replacement, follow [Test a replacement executable](DESIGN.md#test-a-replacement-executable).
+
+The Claude test reproduces the hook sequence reported after `/login` without signing in to an account. For the same conversation ID, the test runs the logout hook. For a new ID, it runs `/clear` with a temporary copy of the plugin that omits the start hook for `clear`. In both cases, Claude submits the first prompt to a local model. The test checks that the original monitor delivers a fresh mention to the current conversation.
 
 For acceptance, also install Bash, curl, a local Docker engine with Compose 2.24.4 or later, and Claude Code 2.1.333 on your path. The realm needs `localhost.localdomain` to resolve to loopback and network access to download the Compose template and container images. To install the tested Claude Code version with npm, run `npm install -g @anthropic-ai/claude-code@2.1.333`.
 
