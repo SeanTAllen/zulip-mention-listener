@@ -128,6 +128,10 @@ Use an interactive Claude Code installation. Complete [enrollment setup](#set-up
 
 The plugin waits for enrollment, then registers for new messages. When you switch conversations with `/resume`, the listener uses the enrollment for the resumed conversation. If that conversation has no enrollment, the listener waits for one. To listen again after exit, start Claude with the same plugin directory and resume the saved conversation. Each run starts with a new Zulip event queue. Messages from before registration stay in Zulip.
 
+After `/login`, submit a prompt before you wait for a Zulip reply. If Claude paused the listener, the next prompt selects the current conversation. The hook needs `CLAUDE_PID` from Claude Code to select the conversation. Delivery requires a running monitor. If the monitor stopped, restart Claude with the plugin and resume the conversation.
+
+If Claude assigns a new conversation ID, the listener does not automatically reuse the previous ID’s bot. When you resume or recover a paused conversation without a profile, Claude displays a warning. If you moved the same conversation from another machine, [import its bot profile](#move-a-session-bot-to-another-machine) before enrollment. For a new conversation, follow the enrollment step above. Tell your collaborators which bot to mention. Check Zulip for messages you missed during the pause.
+
 ### Codex
 
 [Download](#download-a-listener-build) or [build](#build-the-listener) the listener. Complete [enrollment setup](#set-up-enrollment) for your account. On Linux, the launcher requires kernel 5.3 or later.

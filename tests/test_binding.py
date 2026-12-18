@@ -1,4 +1,6 @@
+import base64
 import hashlib
+import json
 import os
 from pathlib import Path
 import queue
@@ -11,7 +13,7 @@ import threading
 import time
 import unittest
 
-from scripted_zulip import EXECUTABLE, ScriptedZulip, message_event, start_server, write_profile
+from scripted_zulip import EXECUTABLE, TEST_KEY, ScriptedZulip, message_event, start_server, write_profile
 
 
 LEGACY = os.environ.get("ZML_LEGACY_BINDING")
@@ -49,6 +51,80 @@ class BindingHooks(unittest.TestCase):
     def record(self):
         record, = self.directory.iterdir()
         return record
+
+    def test_prompt_only_recovers_an_explicit_pause(self):
+        self.assertEqual(hook(self.env, "prompt", "A").stdout, b"")
+        record = self.record()
+        self.assertEqual(record.read_bytes(), b"")
+        hook(self.env, "start", "A")
+        active = record.read_bytes()
+        for session in ("A", "B"):
+            self.assertEqual(hook(self.env, "prompt", session).stdout, b"")
+            self.assertEqual(record.read_bytes(), active)
+        record.write_bytes(b"damaged")
+        self.assertNotEqual(hook(self.env, "prompt", "B", check=False).returncode, 0)
+        self.assertEqual(record.read_bytes(), b"damaged")
+
+    def test_recovery_without_a_process_owner(self):
+        env = dict(self.env, CLAUDE_PID="")
+        for action in ("prompt", "resume"):
+            self.assertEqual(hook(env, action, "A").stdout, b"")
+        self.assertFalse(self.directory.exists())
+
+    def test_empty_home_does_not_use_account_directory(self):
+        env = dict(self.env, CLAUDE_PID="", HOME="")
+        result = hook(env, "prompt", "A", check=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b"home directory", result.stderr)
+        del env["HOME"]
+        if os.name != "nt":
+            import pwd
+            try:
+                if not pwd.getpwuid(os.getuid()).pw_dir:
+                    return
+            except KeyError:
+                return
+        self.assertEqual(hook(env, "prompt", "A").stdout, b"")
+
+    def test_missing_profile_on_resume_and_after_pause(self):
+        hook(self.env, "start", "A")
+        for action in ("resume", "prompt"):
+            with self.subTest(action=action):
+                hook(self.env, "end", "A")
+                result = hook(self.env, action, "A")
+                warning = json.loads(result.stdout)["systemMessage"]
+                self.assertIn("zulip-enroll", warning)
+                self.assertIn("display name", warning)
+                self.assertIn("import", warning)
+                active = self.record().read_bytes()
+                self.assertEqual(hook(self.env, "resume", "A").stdout, result.stdout)
+                self.assertEqual(self.record().read_bytes(), active)
+                self.assertTrue(self.record().read_bytes().endswith(b" " + digest("A")))
+                self.assertEqual(hook(self.env, "prompt", "A").stdout, b"")
+
+    def check_enrolled(self):
+        profile = self.home / ".config/pony-zulip/sessions" / digest("A").decode() / "zuliprc"
+        profile.parent.mkdir(parents=True)
+        write_profile(profile, "https://example.invalid")
+        self.assertEqual(hook(self.env, "resume", "A").stdout, b"")
+        record = self.record()
+        active = record.read_bytes()
+        self.assertTrue(active.endswith(b" " + digest("A")))
+        hook(self.env, "end", "A")
+        self.assertEqual(hook(self.env, "prompt", "A").stdout, b"")
+        recovered = record.read_bytes()
+        self.assertTrue(recovered.endswith(b" " + digest("A")))
+        self.assertNotEqual(recovered, active)
+
+    def test_enrolled_recovery(self):
+        self.check_enrolled()
+
+    @unittest.skipUnless(os.name == "nt", "Windows enrollment directory")
+    def test_enrolled_recovery_with_separate_shell_home(self):
+        shell = self.home / "shell"
+        self.env["HOME"] = str(shell)
+        self.directory = shell / ".config/pony-zulip/claude-monitors"
+        self.check_enrolled()
 
     def test_record_transitions_and_in_place_updates(self):
         hook(self.env, "end", "A")
@@ -341,6 +417,52 @@ class BindingSwitch(ScriptedZulip):
                         record.write((b"a" if old[:1] != b"a" else b"b") + old[1:])
                     release.set()
                     self.assertEqual(self.first_notice(monitor), "Zulip mention: " + self.site + "/#narrow/id/902")
+                finally:
+                    release.set()
+                    monitor.kill()
+                    monitor.communicate(timeout=8)
+
+    def test_prompt_after_logout_waits_for_new_conversation(self):
+        with tempfile.TemporaryDirectory() as name:
+            home = Path(name)
+            env = environment(home)
+            sessions = home / ".config/pony-zulip/sessions"
+
+            def profile(session):
+                return sessions / digest(session).decode() / "zuliprc"
+
+            entered, release = threading.Event(), threading.Event()
+
+            def held():
+                entered.set()
+                release.wait(15)
+                return None
+
+            profile("A").parent.mkdir(parents=True)
+            write_profile(profile("A"), self.site, ca=self.cert)
+            hook(env, "start", "A")
+            identity = (200, {"is_bot": True, "user_id": 21})
+            self.server.actions = [identity, (200, {"queue_id": "old", "last_event_id": -1}), held,
+                                   identity, (200, {"queue_id": "new", "last_event_id": -1}),
+                                   (200, {"events": [message_event(message_id=902)]})]
+            with subprocess.Popen([EXECUTABLE, "--claude"], env=dict(env, CLAUDE_CODE_SESSION_ID="A"),
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE) as monitor:
+                try:
+                    self.assertTrue(entered.wait(8))
+                    hook(env, "end", "A")
+                    result = hook(env, "prompt", "B")
+                    self.assertIn("zulip-enroll", json.loads(result.stdout)["systemMessage"])
+                    self.assertFalse(profile("B").parent.exists())
+                    profile("B").parent.mkdir()
+                    staged = profile("B").with_suffix(".tmp")
+                    write_profile(staged, self.site, email="second@example.com", ca=self.cert)
+                    staged.replace(profile("B"))
+                    release.set()
+                    self.assertEqual(self.first_notice(monitor), "Zulip mention: " + self.site + "/#narrow/id/902")
+                    registrations = [r[3] for r in self.server.seen if r[1].endswith("/register")]
+                    expected = ["Basic " + base64.b64encode(f"{email}:{TEST_KEY}".encode()).decode()
+                                for email in ("test@example.com", "second@example.com")]
+                    self.assertEqual(registrations, expected)
                 finally:
                     release.set()
                     monitor.kill()

@@ -58,6 +58,29 @@ class val _History
 type _Endpoint is
   (_Verify | _Settings | _OpenQueue | _Register | _Poll | _History)
 
+primitive _SessionProfile
+  fun paths(sessions: String, alternate: (String | None), digest: String):
+    (String, (String | None))
+  =>
+    let suffix: String = digest + "/zuliprc"
+    let other: (String | None) =
+      match alternate
+      | let dir: String => dir + suffix
+      end
+    (sessions + suffix, other)
+
+  fun apply(auth: FileAuth, path: String, alternate: (String | None)):
+    (String | None)
+  =>
+    if _exists(auth, path) then return path end
+    match alternate
+    | let other: String if _exists(auth, other) => other
+    end
+
+  fun _exists(auth: FileAuth, path: String): Bool =>
+    try FileInfo(FilePath(auth, Path.canonical(path)?))?.file
+    else false end
+
 actor _Session
   let _env: Env
   let _selection: (_BindingSelection | None)
@@ -105,9 +128,13 @@ actor _Session
       match _profile
       | let p: _Profile => p
       else
-        if _monitor and not _profile_exists() then
-          _later(0.25)
-          return
+        if _monitor then
+          match _SessionProfile(_auth, _path, _alternate)
+          | let path: String => _path = path
+          else
+            _later(0.25)
+            return
+          end
         end
         match \exhaustive\ _Profiles.load(_auth, _path)
         | let err: _Failure => _fail(err.message); return
@@ -215,21 +242,6 @@ actor _Session
       _fail(
         "Zulip rejected " + endpoint.path() + " (HTTP " + code.string() + ").")
     end
-
-  fun ref _profile_exists(): Bool =>
-    try
-      if FileInfo(FilePath(_auth, Path.canonical(_path)?))?.file then
-        return true
-      end
-    end
-    try
-      let path = _alternate as String
-      if FileInfo(FilePath(_auth, Path.canonical(path)?))?.file then
-        _path = path
-        return true
-      end
-    end
-    false
 
   fun ref _success(endpoint: _Endpoint, obj: JSONObject, profile: _Profile):
     (_Failure | None) =>
@@ -534,16 +546,9 @@ actor _ClaudeBinding
     let digest = selected.digest
     if digest.size() == 0 then wait_for_switch()
     else
-      let suffix: String = digest + "/zuliprc"
-      let alternate: (String | None) =
-        match _alternate
-        | let s: String => s + suffix
-        end
-      _Session(
-        _env,
-        _sessions + suffix,
-        true,
-        selected where alternate = alternate)
+      (let path, let alternate) =
+        _SessionProfile.paths(_sessions, _alternate, digest)
+      _Session(_env, path, true, selected where alternate = alternate)
     end
 
   be wait_for_switch() =>
