@@ -2,11 +2,20 @@
   "hooks": {
     "SessionStart": [
       {
-        "matcher": "startup|resume|clear",
+        "matcher": "startup|clear",
         "hooks": [
           {
             "type": "command",
             "command": "exec \"${CLAUDE_PLUGIN_ROOT}/bin/zulip-mention-listener\" --claude-start"
+          }
+        ]
+      },
+      {
+        "matcher": "resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "exec \"${CLAUDE_PLUGIN_ROOT}/bin/zulip-mention-listener\" --claude-resume"
           }
         ]
       }
@@ -18,6 +27,16 @@
           {
             "type": "command",
             "command": "exec \"${CLAUDE_PLUGIN_ROOT}/bin/zulip-mention-listener\" --claude-end"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "exec \"${CLAUDE_PLUGIN_ROOT}/bin/zulip-mention-listener\" --claude-prompt"
           }
         ]
       }

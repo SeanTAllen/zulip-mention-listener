@@ -82,6 +82,14 @@ class _BindingLock
 
   fun dispose() => @zml_binding_unlock(_fd)
 
+primitive _BindingPaused
+
+primitive _BindingStart
+primitive _BindingEnd
+primitive _BindingPrompt
+
+type _BindingAction is (_BindingStart | _BindingEnd | _BindingPrompt)
+
 class val _BindingFile
   let _fd: I32
 
@@ -124,34 +132,49 @@ class val _BindingFile
     end
     if @pony_os_ftruncate(_fd, n.i64()) != 0 then error end
 
-  fun _digest(record: String): String ? =>
-    if record.size() == 0 then return "" end
+  fun _state(record: String): (String | _BindingPaused | None) ? =>
+    if record.size() == 0 then return None end
     if not record.at(" ", 32) or not _EnrollText.hex(record.trim(0, 32), 32)
     then error end
     let digest = record.trim(33)
-    if digest == "-" then return "" end
+    if digest == "-" then return _BindingPaused end
     if not _EnrollText.hex(digest, 64) then error end
     digest
 
-  fun update(digest: String, start: Bool) ? =>
+  fun update(digest: String, action: _BindingAction): Bool ? =>
     with lock = _BindingLock(_fd)? do
-      let active =
-        try _digest(_read_record()?)?
+      let state =
+        try _state(_read_record()?)?
         else
-          if not start then error end
-          ""
+          if action isnt _BindingStart then error end
+          None
         end
-      if (active == digest) == start then return end
+      let same =
+        match state
+        | let active: String => active == digest
+        else false end
+      match \exhaustive\ action
+      | _BindingStart => if same then return false end
+      | _BindingEnd => if not same then return false end
+      | _BindingPrompt =>
+        // A late prompt must leave a newer selection alone.
+        if state isnt _BindingPaused then return false end
+      end
       let generation = ToHexString(RandBytes(16)?)
-      let record: String = generation + " " + if start then digest else "-" end
-      _write_record(record)?
+      let next = if action is _BindingEnd then "-" else digest end
+      _write_record(generation + " " + next)?
+      true
     end
 
   fun val select(controller: _ClaudeBinding): _BindingSelection =>
     try
       with lock = _BindingLock(_fd)? do
         let record = _read_record()?
-        _BindingSelection(controller, this, record, _digest(record)?)
+        let digest =
+          match _state(record)?
+          | let active: String => active
+          else "" end
+        _BindingSelection(controller, this, record, digest)
       end
     else _BindingSelection(controller, this, "", "") end
 

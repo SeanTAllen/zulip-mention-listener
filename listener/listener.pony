@@ -65,9 +65,7 @@ primitive Listener
         let token = args(i)?
         let sep = try token.find("=")? else token.size().isize() end
         let name: String = token.substring(0, sep)
-        let option =
-          if (name == "--claude-start") or (name == "--claude-end") then name
-          else _option(name)? end
+        let option = if _hook(name) isnt None then name else _option(name)? end
         if option == "--help" then
           if sep < token.size().isize() then error end
           _Output.notice(
@@ -99,8 +97,8 @@ primitive Listener
         _Session(env, argument, false)
         return
       end
-      let hook = (mode == "--claude-start") or (mode == "--claude-end")
-      if not hook and (@zml_watch_stdout() != 0) then
+      let hook = _hook(mode)
+      if (hook is None) and (@zml_watch_stdout() != 0) then
         _Stop(env, "Cannot monitor the session output pipe.", true)
         return
       end
@@ -119,10 +117,14 @@ primitive Listener
         _Stop(env, "The harness did not provide a session ID.", true)
         return
       end
-      let fallback: String =
-        ifdef windows then _AgyCommand._home_dir(env)
-        else recover val String.copy_cstring(@zml_default_home()) end end
-      let home = _var(env, "HOME", fallback)
+      let user = ifdef windows then _AgyCommand._home_dir(env) else "" end
+      let home =
+        match _lookup(env, "HOME")
+        | let path: String => path
+        else
+          ifdef windows then user
+          else recover val String.copy_cstring(@zml_default_home()) end end
+        end
       if home.size() == 0 then
         _Stop(env, "Cannot locate the session's home directory.", true)
         return
@@ -132,11 +134,12 @@ primitive Listener
       let sessions: String = home + "/.config/pony-zulip/sessions/"
       let enrolled_sessions: (String | None) =
         ifdef windows then
-          let user = _AgyCommand._home_dir(env)
           if (user.size() > 0) and (user != home) then
             user + "/.config/pony-zulip/sessions/"
           end
         end
+      (let profile, let alternate) =
+        _SessionProfile.paths(sessions, enrolled_sessions, hex)
       let owner = _var(env, "CLAUDE_PID")
       if mode.at("--claude") and (owner.size() > 0) then
         let dir: String = home + "/.config/pony-zulip/claude-monitors"
@@ -148,8 +151,21 @@ primitive Listener
             _Stop(env, "Cannot open the Claude session binding.", false)
             return
           end
-        if hook then
-          try file.update(hex, mode == "--claude-start")?
+        match hook
+        | let action: _BindingAction =>
+          try
+            let changed = file.update(hex, action)?
+            if ((mode == "--claude-resume") or
+              (changed and (action is _BindingPrompt))) and
+              (_SessionProfile(FileAuth(env.root), profile, alternate) is None)
+            then
+              _Output.notice(
+                "{\"systemMessage\":\"Zulip delivery is paused. " +
+                "If you moved this conversation, import its bot profile " +
+                "before enrollment. Otherwise ask Claude to run " +
+                "zulip-enroll with a bot display name. " +
+                "Check Zulip for missed messages.\"}")
+            end
           else
             _Stop(env, "Cannot update the Claude session binding.", false)
           end
@@ -167,21 +183,20 @@ primitive Listener
         end
         return
       end
-      if hook then return end
-      let suffix: String = hex + "/zuliprc"
-      let alternate: (String | None) =
-        match enrolled_sessions
-        | let s: String => s + suffix
-        end
+      if hook isnt None then return end
       let credit =
         (mode == "--codex") and (_var(env, "ZML_CODEX_PIPE_CREDIT") == "1")
-      _Session(
-        env,
-        sessions + suffix,
-        true where credit = credit, alternate = alternate)
+      _Session(env, profile, true where credit = credit, alternate = alternate)
     else
       _Output.status(usage)
       env.exitcode(2)
+    end
+
+  fun _hook(name: String): (_BindingAction | None) =>
+    match name
+    | "--claude-start" | "--claude-resume" => _BindingStart
+    | "--claude-end" => _BindingEnd
+    | "--claude-prompt" => _BindingPrompt
     end
 
   fun _option(name: String): String ? =>
@@ -198,11 +213,16 @@ primitive Listener
     found
 
   fun _var(env: Env, name: String, fallback: String = ""): String =>
+    match _lookup(env, name)
+    | let value: String => value
+    else fallback end
+
+  fun _lookup(env: Env, name: String): (String | None) =>
     let prefix: String = name + "="
     for entry in env.vars.values() do
       if entry.at(prefix) then return entry.substring(prefix.size().isize()) end
     end
-    fallback
+    None
 
 primitive _Stop
   fun apply(env: Env, reason: String, session: Bool) =>

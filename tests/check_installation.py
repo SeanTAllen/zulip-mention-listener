@@ -1,5 +1,6 @@
 import json
 import os
+import re
 from pathlib import Path
 import shlex
 import shutil
@@ -30,11 +31,23 @@ def check(shell, archive):
         hook_env = dict(env, HOME=destination, USERPROFILE=destination,
                         CLAUDE_PID=str(os.getpid()), CLAUDE_CODE_SESSION_ID="installation-check")
         hooks = json.loads((root / "hooks/hooks.json").read_text())["hooks"]
-        for event in ("SessionStart", "SessionEnd"):
-            for group in hooks[event]:
-                for hook in group["hooks"]:
-                    subprocess.run([shell, "-c", hook["command"]], cwd=destination,
-                                   env=hook_env, check=True, timeout=10)
+
+        def run_hook(event, reason=""):
+            group, = [g for g in hooks[event] if re.fullmatch(g.get("matcher", ".*"), reason)]
+            hook, = group["hooks"]
+            return subprocess.run([shell, "-c", hook["command"]], cwd=destination,
+                                  env=hook_env, check=True, timeout=10, capture_output=True).stdout
+
+        assert not run_hook("SessionStart", "startup")
+        run_hook("SessionEnd", "clear")
+        assert not run_hook("SessionStart", "clear")
+        assert not run_hook("UserPromptSubmit")
+        run_hook("SessionEnd", "logout")
+        assert "zulip-enroll" in json.loads(run_hook("UserPromptSubmit"))["systemMessage"]
+        assert not run_hook("UserPromptSubmit")
+        assert "zulip-enroll" in json.loads(run_hook("SessionStart", "resume"))["systemMessage"]
+        run_hook("SessionEnd", "resume")
+        assert "zulip-enroll" in json.loads(run_hook("SessionStart", "resume"))["systemMessage"]
 
         if sys.platform.startswith("linux"):
             command = [sys.executable, "-m", "unittest", "discover", "-s", str(tests), "-v"]
