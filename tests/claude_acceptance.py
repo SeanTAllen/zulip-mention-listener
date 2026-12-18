@@ -103,46 +103,56 @@ def process_running(pid):
 
 
 class Session:
-    def __init__(self, command, environment, work, session_id, resume, cleanup):
+    def __init__(self, command, environment, work, session_id, resume, cleanup, plugin=PLUGIN):
         self.session_id = session_id
         config = Path(environment["CLAUDE_CONFIG_DIR"])
         self.projects = config / "projects"
         self.listener = None
+        self.enrollment_notice = threading.Event()
         master, slave = pty.openpty()
         self.master = os.fdopen(master, "r+b", buffering=0)
         with os.fdopen(slave, "r+b", buffering=0) as terminal:
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
-            args = [command, "--plugin-dir", str(PLUGIN), "--tools", "", "--strict-mcp-config",
+            args = [command, "--plugin-dir", str(plugin), "--tools", "", "--strict-mcp-config",
                     "--model", "sonnet", "--resume" if resume else "--session-id", session_id]
             self.process = subprocess.Popen(args, cwd=work, env=environment, stdin=terminal,
                                             stdout=terminal, stderr=terminal, start_new_session=True)
         cleanup.callback(self.cleanup)
         threading.Thread(target=self.drain, daemon=True).start()
-        self.listener = wait_for("Claude to start its mention monitor", self.find_listener)
+        self.listener = wait_for("Claude to start its mention monitor", lambda: next(self.listeners(), None))
 
     def drain(self):
+        marker = b"zulip-enroll"
+        tail = b""
         try:
-            while self.master.read(65536):
-                pass
+            while chunk := self.master.read(65536):
+                text = tail + chunk
+                if marker in text:
+                    self.enrollment_notice.set()
+                tail = text[-len(marker):]
         except OSError as error:
             if error.errno != errno.EIO:
                 raise
 
-    def find_listener(self):
+    def listeners(self):
         pid = self.process.pid
         children = Path(f"/proc/{pid}/task/{pid}/children")
         if self.process.poll() is not None:
-            raise RuntimeError(f"Claude exited during startup ({self.process.returncode})")
+            raise RuntimeError(f"Claude exited ({self.process.returncode})")
         for child in children.read_text().split():
             try:
                 argv = Path(f"/proc/{child}/cmdline").read_bytes().split(b"\0")
             except (FileNotFoundError, ProcessLookupError):
                 continue
             if argv[-2:] == [b"--claude", b""]:
-                return int(child)
+                yield int(child)
 
-    def records(self):
-        files = list(self.projects.glob(f"*/{self.session_id}.jsonl"))
+    def check_monitor(self):
+        if list(self.listeners()) != [self.listener]:
+            raise AssertionError("Expected the original Claude mention monitor")
+
+    def records(self, sid=None):
+        files = list(self.projects.glob(f"*/{sid or self.session_id}.jsonl"))
         if files:
             with files[0].open() as stream:
                 for line in stream:
@@ -161,6 +171,17 @@ class Session:
     def queued(self, link):
         return any(record["type"] == "queue-operation" and record.get("operation") == "enqueue"
                    and link in EVENT.findall(record.get("content", "")) for record in self.records())
+
+    def received_links(self, sid, *, include_queue=True):
+        for record in self.records(sid):
+            if record["type"] == "user":
+                content = record["message"]["content"]
+            elif include_queue and record["type"] == "queue-operation" and record.get("operation") == "enqueue":
+                content = record.get("content", "")
+            else:
+                continue
+            if isinstance(content, str):
+                yield from LINK.findall(content)
 
     def acknowledged(self, link):
         return any(link in LINK.findall(block.get("text", "")) for record in self.records()
@@ -185,6 +206,31 @@ class Session:
         if self.listener and process_running(self.listener):
             os.kill(self.listener, signal.SIGKILL)
         self.master.close()
+
+
+def end_command(hooks, reason):
+    group, = [g for g in hooks["SessionEnd"] if re.fullmatch(g["matcher"], reason)]
+    hook, = group["hooks"]
+    return hook["command"]
+
+
+def login_fixture(temporary):
+    # /clear rotates the conversation ID. Omit its start hook to reproduce the
+    # missing SessionStart reported after /login without signing in to an account.
+    plugin = temporary / "login-plugin"
+    for folder in (".claude-plugin", "monitors", "bin"):
+        shutil.copytree(PLUGIN / folder, plugin / folder)
+    (plugin / "hooks").mkdir()
+    manifest = json.loads((PLUGIN / "hooks/hooks.json").read_text())
+    hooks = manifest["hooks"]
+    if end_command(hooks, "clear") != end_command(hooks, "logout"):
+        raise AssertionError("Clear and logout must exercise the same end hook")
+    start, = [g for g in hooks["SessionStart"] if re.fullmatch(g["matcher"], "clear")]
+    if start["matcher"] != "startup|clear":
+        raise AssertionError("Check the start hook before omitting clear in the login fixture")
+    start["matcher"] = "startup"
+    (plugin / "hooks/hooks.json").write_text(json.dumps(manifest))
+    return plugin
 
 
 def acceptance(directory, temporary, command):
@@ -213,9 +259,14 @@ def acceptance(directory, temporary, command):
         sent[name].add(link)
         return link
 
+    def digest(session_id):
+        return hashlib.sha256(f"claude:{session_id}".encode()).hexdigest()
+
+    def profile(session_id):
+        return home / ".config/pony-zulip/sessions" / digest(session_id) / "zuliprc"
+
     def enroll(session_id, bot):
-        digest = hashlib.sha256(f"claude:{session_id}".encode()).hexdigest()
-        parent = home / ".config/pony-zulip/sessions" / digest
+        parent = profile(session_id).parent
         parent.mkdir(parents=True)
         incoming = parent / "incoming"
         shutil.copyfile(directory / f"{bot}.zuliprc", incoming)
@@ -248,14 +299,78 @@ def acceptance(directory, temporary, command):
         enroll(ids["alpha"], "alpha")
         expected = {name: [ready(session, name)] for name, session in sessions.items()}
 
-        def hold(session):
-            marker = "hold-" + uuid.uuid4().hex
+        def hold(session, marker=None):
+            marker = marker or "hold-" + uuid.uuid4().hex
             started, release = threading.Event(), threading.Event()
             server.gates[marker] = started, release
             cleanup.callback(release.set)
             session.master.write((marker + "\r").encode())
             wait_for("model request to reach its hold", started.is_set)
             return release
+
+        def binding(session):
+            session.check_monitor()
+            path, = (home / ".config/pony-zulip/claude-monitors").glob(f"{session.process.pid}-*")
+            return path.read_text().partition(" ")[2]
+
+        def recover(session, changed):
+            old = session.session_id
+            if binding(session) != digest(old):
+                raise AssertionError("Expected the enrolled session before the pause")
+            if changed:
+                session.master.write(b"/clear\r")
+            else:
+                hooks = json.loads((PLUGIN / "hooks/hooks.json").read_text())["hooks"]
+                hook_env = dict(env, CLAUDE_PLUGIN_ROOT=str(PLUGIN), CLAUDE_PID=str(session.process.pid),
+                                CLAUDE_CODE_SESSION_ID=old)
+                subprocess.run(["bash", "-c", end_command(hooks, "logout")], env=hook_env,
+                               cwd=work, check=True, timeout=10)
+
+            wait_for("paused listener", lambda: binding(session) == "-")
+            rejected = {send("alpha")}
+            marker = "recover-" + uuid.uuid4().hex
+            if session.enrollment_notice.is_set() or binding(session) != "-":
+                raise AssertionError("Expected a silent pause until the first prompt")
+            release = hold(session, marker)
+            if changed:
+                wait_for("Claude enrollment warning", session.enrollment_notice.is_set)
+
+                def new_conversation():
+                    return next((p.stem for p in session.projects.glob("*/*.jsonl")
+                                 if p.stem != old and marker.encode() in p.read_bytes()), None)
+
+                new = wait_for("first prompt in a new transcript", new_conversation)
+                if profile(new).exists():
+                    raise AssertionError("New conversation inherited an enrollment")
+                session.session_id = new
+            if binding(session) != digest(session.session_id):
+                raise AssertionError("After the first prompt, the monitor binding does not match "
+                                     "the current conversation ID")
+            if changed:
+                rejected.add(send("alpha"))
+            release.set()
+            bot = "bravo" if changed else "alpha"
+            if changed:
+                enroll(session.session_id, bot)
+            ready(session, bot)
+            if changed:
+                rejected.add(send("alpha"))
+            fresh = send(bot)
+            wait_for("fresh mention after recovery", lambda: session.acknowledged(fresh))
+            session.check_monitor()
+            session.stop()
+            if not changed and session.enrollment_notice.is_set():
+                raise AssertionError("Enrolled conversation received an enrollment warning")
+            current = session.session_id
+            delivered = list(session.received_links(current, include_queue=False))
+            if fresh not in session.notices() or delivered.count(fresh) != 1:
+                raise AssertionError("Expected exactly one fresh mention after recovery")
+            if changed:
+                rejected.update(sent["bravo"])
+                if not sent["alpha"].isdisjoint(session.received_links(current)):
+                    raise AssertionError("Old bot's mention reached the new conversation")
+            if not rejected.isdisjoint(session.received_links(old)):
+                raise AssertionError("Stale or misdirected mention after recovery")
 
         for busy, idle in (("alpha", "bravo"), ("bravo", "alpha")):
             release = hold(sessions[busy])
@@ -300,6 +415,15 @@ def acceptance(directory, temporary, command):
         fresh.stop()
         print("Passed interactive resume from an unenrolled conversation")
         print("Passed Claude session isolation, busy delivery, exit, SIGKILL and resume")
+
+        for changed in (False, True):
+            sid = str(uuid.uuid4())
+            enroll(sid, "alpha")
+            plugin = login_fixture(temporary) if changed else PLUGIN
+            session = Session(command, env, work, sid, False, cleanup, plugin)
+            ready(session, "alpha")
+            recover(session, changed)
+            print("Passed first-prompt recovery with", "a changed ID" if changed else "the same ID")
 
 
 if __name__ == "__main__":
