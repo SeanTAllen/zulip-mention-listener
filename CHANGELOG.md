@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file. This projec
 
 ### Fixed
 
+- Resume Zulip delivery on the next prompt after Claude Code pauses it during login ([PR #50](https://github.com/SeanTAllen/zulip-mention-listener/pull/50))
 
 ### Added
 
