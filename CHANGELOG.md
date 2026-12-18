@@ -2,17 +2,11 @@
 
 All notable changes to this project will be documented in this file. This project adheres to [Semantic Versioning](http://semver.org/) and [Keep a CHANGELOG](http://keepachangelog.com/).
 
-## [unreleased] - unreleased
+## [0.3.1] - 2026-12-18
 
 ### Fixed
 
 - Resume Zulip delivery on the next prompt after Claude Code pauses it during login ([PR #50](https://github.com/SeanTAllen/zulip-mention-listener/pull/50))
-
-### Added
-
-
-### Changed
-
 
 ## [0.3.0] - 2026-12-10
 
